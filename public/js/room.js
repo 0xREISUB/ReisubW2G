@@ -146,6 +146,7 @@
     if (ws?.readyState === 1) ws.send(JSON.stringify(msg));
   }
   let reconnectDelay = 500;
+  let roomGone = false;
   function setConn(state) {
     $('connDot').className = `dot ${state === 'on' ? 'on' : state === 'off' ? 'off' : ''}`;
     $('connText').textContent = state === 'on' ? (clock.rtt ? `${clock.rtt} ms` : 'Bağlı') : state === 'off' ? 'Bağlantı koptu' : 'Bağlanıyor';
@@ -159,6 +160,7 @@
       send({ type: 'ping', t: Date.now() });
     };
     ws.onclose = () => {
+      if (roomGone) return;
       setConn('off');
       setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 2, 8000);
@@ -246,8 +248,9 @@
         addChat(msg);
         break;
       case 'error':
-        localNotify('error', 'Oda açılamadı', msg.error);
-        $('emptyText').textContent = 'Bu oda bulunamadı. Ana sayfadan yeni bir oda açabilirsin.';
+        // Oda yok (kapanmış ya da sunucu yeniden başlamış): yeniden bağlanmayı bırak, ana sayfaya dön
+        roomGone = true;
+        location.replace(`/?yok=${encodeURIComponent(roomId)}`);
         break;
     }
   }
@@ -358,7 +361,7 @@
             return `<div class="cand ${sel ? 'sel' : ''}">
               <span class="ct">${kind}${x.inline ? ' <span class="tag">gizli</span>' : ''}${x.strong ? ' <span class="tag host">uygun</span>' : ''}</span>
               ${sel ? '<span class="tag host">Seçili</span>' : isAdmin() ? `<button class="btn ghost sm" data-cand="${x.id}">Bunu oynat</button>` : '<span></span>'}
-              <span class="ci">${esc(info.join(', '))}${x.note ? ` <span style="color:var(--amber)">${esc(x.note)}</span>` : ''}</span>
+              <span class="ci">${esc(info.join(', '))}${x.note ? ` <span style="color:var(--warn)">${esc(x.note)}</span>` : ''}</span>
               <span class="cu">${esc(x.url)}</span></div>`;
           })
           .join('')
@@ -1085,7 +1088,7 @@
           <div><div class="name">${esc(m.name)}${m.isHost ? '<span class="tag host">Kurucu</span>' : ''}${m.id === me?.id ? '<span class="tag">Sen</span>' : ''}${st && !st.followHost ? '<span class="tag">kendi ayarı</span>' : ''}${st?.muted ? '<span class="tag">sessiz</span>' : ''}</div>
           <div class="state">${esc(state)}</div>
           ${rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
-          <div class="bar"><div style="width:${Math.min(100, (ahead / ready) * 100)}%;background:${ahead >= ready ? 'var(--mint)' : 'var(--amber)'}"></div></div></div></div>`;
+          <div class="bar"><div style="width:${Math.min(100, (ahead / ready) * 100)}%;background:${ahead >= ready ? 'var(--mint)' : 'var(--accent)'}"></div></div></div></div>`;
       })
       .join('');
   }

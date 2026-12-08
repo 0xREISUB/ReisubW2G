@@ -28,6 +28,11 @@
     </form>
   </section>
   <script>
+    const gone = new URLSearchParams(location.search).get('yok');
+    if (gone) {
+      document.getElementById('err').textContent = `“${gone}” kodlu oda artık yok: kapanmış ya da sunucu yeniden başlamış olabilir. Yeni bir oda açabilirsin.`;
+      history.replaceState(null, '', '/');
+    }
     const nameEl = document.getElementById('name');
     nameEl.value = localStorage.getItem('w2g-name') || '';
     const saveName = () => localStorage.setItem('w2g-name', nameEl.value.trim() || 'Misafir');

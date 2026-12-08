@@ -34,7 +34,7 @@ function update(tabId, fn) {
     await chrome.storage.session.set({ [key]: next });
     const n = next.items.filter((i) => i.kind !== 'sub').length;
     chrome.action.setBadgeText({ tabId, text: n ? String(n) : '' }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ tabId, color: '#f4b942' }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ tabId, color: '#8f9cff' }).catch(() => {});
   });
   chains.set(tabId, run.catch(() => {}));
   return run;

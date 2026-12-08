@@ -65,7 +65,11 @@ app.post('/api/rooms/:id/subtitle', async (req, res) => {
   }
 });
 
-app.get('/r/:id', (req, res) => res.sendFile(path.join(ROOT, 'public/room.html')));
+// Olmayan odaya gelen ana sayfaya döner (sebebi orada bir kez yazılır)
+app.get('/r/:id', (req, res) => {
+  if (!rooms.has(req.params.id)) return res.redirect(`/?yok=${encodeURIComponent(req.params.id.slice(0, 32))}`);
+  res.sendFile(path.join(ROOT, 'public/room.html'));
+});
 
 // ---- medya proxy ----
 const withSource = (fn) => async (req, res) => {
