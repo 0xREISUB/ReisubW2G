@@ -94,6 +94,7 @@
                 <button class="pick" data-kind="audio"><span class="pk">Ses</span><span class="pv"></span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
                 <button class="pick" data-kind="sub1"><span class="pk">Altyazı</span><span class="pv"></span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
                 <button class="pick" data-kind="sub2"><span class="pk">İkinci altyazı</span><span class="pv"></span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
+                <button class="pick" id="osOpen"><span class="pk">Altyazı ara</span><span class="pv">OpenSubtitles</span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
               </div>
               <select id="audioSel" hidden></select><select id="sub1Sel" hidden></select><select id="sub2Sel" hidden></select>
               <div class="row2">
@@ -110,6 +111,26 @@
                 <div class="wheel" tabindex="0" role="listbox" aria-label="Çevirerek seç"><div class="wheeltrack"></div></div>
               </div>
               <p class="hint qfoot">Çevirip göz at, seçmek için üstüne tıkla</p>
+            </div>
+            <div class="avos hidden" id="avOs">
+              <div class="pickhead"><button class="cbtn" id="osBack" aria-label="Geri"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></svg></button><h3>OpenSubtitles</h3><button class="oslink" id="osAcct" type="button">Anahtar</button></div>
+              <form class="osform hidden" id="osKeyForm" autocomplete="off">
+                <p class="hint">Herkes kendi anahtarını kullanır. Anahtar yalnızca bu tarayıcıda saklanır; arama ve indirme buradan doğrudan OpenSubtitles'a gider, indirme hakkı da senden düşer. Ücretsiz anahtarı opensubtitles.com hesabındaki API consumers bölümünden alabilirsin.</p>
+                <input id="osKey" placeholder="API anahtarı" spellcheck="false" autocomplete="off" />
+                <details class="oslogin">
+                  <summary>Daha çok indirme hakkı için giriş yap (isteğe bağlı)</summary>
+                  <input id="osUser" placeholder="OpenSubtitles kullanıcı adı" autocomplete="username" />
+                  <input id="osPass" type="password" placeholder="Şifre" autocomplete="current-password" />
+                  <p class="hint">Şifre saklanmaz; yalnızca OpenSubtitles'tan oturum anahtarı almak için kullanılır.</p>
+                </details>
+                <div class="osbtns"><button class="btn primary sm" type="submit">Kaydet</button><button class="btn ghost sm hidden" type="button" id="osForget">Anahtarı sil</button></div>
+              </form>
+              <form class="osform" id="osSearch">
+                <div class="osq"><input id="osQuery" placeholder="Film ya da dizi adı" spellcheck="false" /><button class="btn primary sm" type="submit">Ara</button></div>
+                <div class="oslangs" id="osLangs"></div>
+              </form>
+              <div class="osres" id="osRes" role="list"></div>
+              <p class="hint osnote" id="osNote"></p>
             </div>
           </div>
         </div>

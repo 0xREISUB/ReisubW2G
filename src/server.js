@@ -7,6 +7,7 @@ import { rooms, createRoom } from './room.js';
 import { closeBrowser } from './capture.js';
 import { mountAuth, isAuthed, authEnabled } from './auth.js';
 import { zipDir } from './zip.js';
+import { upstreamFetch } from './upstream.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -62,6 +63,70 @@ app.post('/api/rooms/:id/subtitle', async (req, res) => {
     res.json({ id: s.id });
   } catch (e) {
     res.status(400).json({ error: e.message });
+  }
+});
+
+// OpenSubtitles: arama ve indirme hakkı her kullanıcının kendi tarayıcısında, kendi anahtarıyla yapılır.
+// Sunucu yalnızca OpenSubtitles'ın verdiği geçici indirme bağlantısından dosyayı alıp odaya ekler.
+const OS_HOST = /(^|\.)opensubtitles\.(com|org)$/i;
+function decodeSubtitle(buf) {
+  const utf8 = new TextDecoder('utf-8').decode(buf);
+  if (!utf8.includes('�')) return utf8.replace(/^﻿/, '');
+  return new TextDecoder('windows-1254').decode(buf); // eski Türkçe altyazılar
+}
+app.post('/api/rooms/:id/opensubtitles', async (req, res) => {
+  const room = rooms.get(req.params.id);
+  if (!room?.source) return res.status(400).json({ error: 'Oda ya da video yok' });
+  const { link, text, fileId, name, lang, release, by } = req.body || {};
+  const fid = Number(fileId);
+  const existing = room.source.subtitles.find((x) => fid && x.osFileId === fid);
+  if (existing) return res.json({ id: existing.id, existed: true });
+  try {
+    let body;
+    if (typeof text === 'string' && text) {
+      // Kullanıcının tarayıcısı dosyayı kendisi indirdi (tercih edilen yol)
+      if (text.length > 5 * 1024 * 1024) throw new Error('Dosya altyazı için fazla büyük');
+      body = text.replace(/^\uFEFF/, '');
+    } else {
+      // Tarayıcı indiremediyse sunucu dener; yalnızca OpenSubtitles adreslerine
+      const u = new URL(String(link || ''));
+      if (u.protocol !== 'https:' || !OS_HOST.test(u.hostname)) throw new Error('Bu bağlantı OpenSubtitles indirme bağlantısı değil');
+      const r = await fetch(u, { signal: AbortSignal.timeout(20000), redirect: 'follow', headers: { 'user-agent': 'ReisubW2G v0.1' } });
+      if (!r.ok) throw new Error(`İndirme bağlantısı HTTP ${r.status} döndü; süresi dolmuş olabilir`);
+      if (!OS_HOST.test(new URL(r.url).hostname)) throw new Error('İndirme OpenSubtitles dışına yönlendi');
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > 5 * 1024 * 1024) throw new Error('Dosya altyazı için fazla büyük');
+      body = decodeSubtitle(buf);
+    }
+    const title = String(name || release || 'OpenSubtitles').slice(0, 120);
+    const s = room.source.addExternalSubtitle(title, String(lang || '').slice(0, 8), body, 'opensubtitles');
+    s.osFileId = fid || null;
+    room.notify('success', `${String(by || 'Biri').slice(0, 40)} altyazı ekledi`, `OpenSubtitles · ${s.name}${s.lang ? ` [${s.lang}]` : ''} · ${s.count} satır. Ses ve altyazı menüsünden herkes seçebilir.`);
+    room.broadcastSource();
+    res.json({ id: s.id });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+// Doğrudan dosyalarda birebir eşleşme için OpenSubtitles hash'i (boyut + ilk ve son 64 KB)
+app.get('/api/rooms/:id/moviehash', async (req, res) => {
+  const src = rooms.get(req.params.id)?.source;
+  if (!src || src.kind !== 'file' || !src.rangeOk || !(src.size > 131072)) return res.json({ hash: null });
+  try {
+    src.osHash ||= (async () => {
+      const K = 65536;
+      const [a, b] = await Promise.all([
+        upstreamFetch(src.url, src.headers, { range: `0-${K - 1}` }),
+        upstreamFetch(src.url, src.headers, { range: `${src.size - K}-${src.size - 1}` }),
+      ]);
+      let h = BigInt(src.size);
+      for (const part of [a.buf, b.buf]) for (let i = 0; i + 8 <= Math.min(part.length, K); i += 8) h = (h + part.readBigUInt64LE(i)) & 0xffffffffffffffffn;
+      return h.toString(16).padStart(16, '0');
+    })();
+    res.json({ hash: await src.osHash, size: src.size });
+  } catch (e) {
+    src.osHash = null;
+    res.json({ hash: null, error: e.message });
   }
 });
 

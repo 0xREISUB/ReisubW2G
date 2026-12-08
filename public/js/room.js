@@ -709,14 +709,247 @@
     const back = avKind;
     avKind = kind;
     $('avMain').classList.toggle('hidden', !!kind);
-    $('avPick').classList.toggle('hidden', !kind);
+    $('avPick').classList.toggle('hidden', !kind || kind === 'os');
+    $('avOs').classList.toggle('hidden', kind !== 'os');
     $('avMenu').classList.toggle('picking', !!kind);
-    if (!kind) return back && document.querySelector(`.pick[data-kind="${back}"]`)?.focus({ preventScroll: true });
+    if (!kind) return back && (back === 'os' ? $('osOpen') : document.querySelector(`.pick[data-kind="${back}"]`))?.focus({ preventScroll: true });
+    if (kind === 'os') return osShow();
     $('pickTitle').textContent = AV_TITLE[kind];
     avWheel.render(avOpts[kind], $(AV_SEL[kind]).value);
   }
-  document.querySelectorAll('.pick').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); avPick(b.dataset.kind); }));
+  document.querySelectorAll('.pick[data-kind]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); avPick(b.dataset.kind); }));
   $('pickBack').onclick = (e) => { e.stopPropagation(); avPick(null); };
+
+  // ---- OpenSubtitles: herkes kendi anahtarıyla, doğrudan kendi tarayıcısından arar ve indirir ----
+  // İndirilen altyazı sunucu üzerinden odaya eklenir; böylece herkes listede görür ve seçebilir.
+  const OS_UA = 'ReisubW2G v0.1';
+  const OS_LANGS = [['tr', 'Türkçe'], ['en', 'İngilizce'], ['de', 'Almanca'], ['fr', 'Fransızca'], ['es', 'İspanyolca'], ['ar', 'Arapça'], ['ru', 'Rusça']];
+  const osConf = () => { try { return JSON.parse(localStorage.getItem('w2g-os') || '{}'); } catch { return {}; } };
+  const osSave = (c) => localStorage.setItem('w2g-os', JSON.stringify(c));
+  let osResults = [];
+  let osBusy = false;
+  async function osApi(path, { method = 'GET', body, base } = {}) {
+    const c = osConf();
+    const h = { 'Api-Key': c.key || '', 'X-User-Agent': OS_UA, Accept: 'application/json' };
+    if (body) h['Content-Type'] = 'application/json';
+    if (c.token) h.Authorization = `Bearer ${c.token}`;
+    const host = base || (c.token && c.base) || 'api.opensubtitles.com';
+    let r;
+    try {
+      r = await fetch(`https://${host}/api/v1${path}`, { method, headers: h, body: body && JSON.stringify(body) });
+    } catch {
+      throw new Error('OpenSubtitles\'a ulaşılamadı (bağlantı ya da tarayıcı engeli)');
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = j.message || j.error || (Array.isArray(j.errors) ? j.errors.join(', ') : '') || `HTTP ${r.status}`;
+      const e = new Error(r.status === 401 || r.status === 403 ? `Anahtar ya da oturum kabul edilmedi: ${msg}` : msg);
+      e.status = r.status;
+      e.body = j;
+      throw e;
+    }
+    return j;
+  }
+  // Sayfa başlığından arama metni: site adı, "izle", "Türkçe altyazılı" gibi ekler atılır; yıl, sezon, bölüm ayrılır
+  const OS_STOP = new Set(['izle', 'türkçe', 'turkce', 'altyazılı', 'altyazili', 'altyazı', 'dublaj', 'dublajlı', 'full', 'hd', 'fullhd', 'tek', 'parça', 'parca', 'online', 'bedava', 'ücretsiz', 'film', 'filmi', 'dizi', 'dizisi', 'watch', 'free', 'subtitle', 'subtitles', '1080p', '720p', '480p', '4k', 'hdrip', 'webrip', 'bluray', 'mp4', 'mkv', 'avi', 'webm', 'hls']);
+  function osGuess() {
+    let t = String(room.source?.title || '');
+    const parts = t.split(/\s+[|–—·]\s+|\s+-\s+/).filter(Boolean);
+    t = parts.sort((a, b) => b.length - a.length)[0] || '';
+    const out = { query: '', year: null, season: null, episode: null };
+    let m = /\bS(\d{1,2})\s*E(\d{1,3})\b/i.exec(t) || /(\d{1,2})\s*\.\s*sezon\D{0,5}(\d{1,3})\s*\.\s*b[öo]l[üu]m/i.exec(t);
+    if (m) { out.season = Number(m[1]); out.episode = Number(m[2]); t = t.replace(m[0], ' '); }
+    m = /\b(19\d{2}|20\d{2})\b/.exec(t);
+    if (m) { out.year = Number(m[1]); t = t.replace(m[0], ' '); }
+    out.query = t.replace(/[\[\](){}"“”'’:;,!?_]+/g, ' ').split(/\s+/).filter((w) => w && !OS_STOP.has(w.toLocaleLowerCase('tr'))).join(' ');
+    return out;
+  }
+  function osRenderLangs() {
+    const on = osConf().langs || ['tr', 'en'];
+    $('osLangs').innerHTML = OS_LANGS.map(([c, n]) => `<button type="button" class="oschip${on.includes(c) ? ' on' : ''}" data-l="${c}" aria-pressed="${on.includes(c)}" title="${n}">${c.toUpperCase()}</button>`).join('');
+  }
+  $('osLangs').onclick = (e) => {
+    const b = e.target.closest('.oschip');
+    if (!b) return;
+    const c = osConf();
+    let on = c.langs || ['tr', 'en'];
+    on = on.includes(b.dataset.l) ? on.filter((x) => x !== b.dataset.l) : [...on, b.dataset.l];
+    if (!on.length) on = [b.dataset.l];
+    osSave({ ...c, langs: on });
+    osRenderLangs();
+  };
+  function osNote(text, bad) {
+    $('osNote').textContent = text || '';
+    $('osNote').classList.toggle('bad', !!bad);
+  }
+  function osShow() {
+    const c = osConf();
+    const hasKey = !!c.key;
+    $('osKeyForm').classList.toggle('hidden', hasKey);
+    $('osSearch').classList.toggle('hidden', !hasKey);
+    $('osRes').classList.toggle('hidden', !hasKey);
+    $('osAcct').textContent = hasKey ? (c.user ? c.user : 'Anahtar') : '';
+    $('osAcct').classList.toggle('hidden', !hasKey);
+    $('osForget').classList.toggle('hidden', !hasKey);
+    osRenderLangs();
+    if (!hasKey) {
+      osNote('');
+      return $('osKey').focus({ preventScroll: true });
+    }
+    if (!$('osQuery').value) $('osQuery').value = osGuess().query;
+    if (!osResults.length) osNote(c.user ? `${c.user} olarak giriş yapıldı.` : 'Anahtarla, giriş yapmadan kullanıyorsun; indirme hakkı daha az.');
+    else osRenderResults();
+    $('osQuery').focus({ preventScroll: true });
+  }
+  $('osOpen').onclick = (e) => { e.stopPropagation(); avPick('os'); };
+  $('osBack').onclick = (e) => { e.stopPropagation(); avPick(null); };
+  $('osAcct').onclick = (e) => {
+    e.stopPropagation();
+    const c = osConf();
+    $('osKey').value = c.key || '';
+    $('osUser').value = c.user || '';
+    $('osKeyForm').classList.toggle('hidden');
+    $('osForget').classList.remove('hidden');
+  };
+  $('osForget').onclick = () => {
+    osSave({ langs: osConf().langs });
+    $('osKey').value = $('osUser').value = $('osPass').value = '';
+    osResults = [];
+    $('osRes').innerHTML = '';
+    osShow();
+    localNotify('info', 'OpenSubtitles anahtarın silindi', 'Bu tarayıcıda kayıtlı değil artık');
+  };
+  $('osKeyForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const key = $('osKey').value.trim();
+    const user = $('osUser').value.trim();
+    const pass = $('osPass').value;
+    if (!key) return osNote('API anahtarını yapıştır.', true);
+    osNote('Anahtar deneniyor…');
+    const prev = osConf();
+    osSave({ langs: prev.langs, key });
+    try {
+      await osApi('/infos/formats');
+      if (user && pass) {
+        const j = await osApi('/login', { method: 'POST', body: { username: user, password: pass } });
+        osSave({ langs: prev.langs, key, token: j.token, base: j.base_url || 'api.opensubtitles.com', user: j.user?.username || user, allowed: j.user?.allowed_downloads });
+      }
+      $('osPass').value = '';
+      $('osKeyForm').classList.add('hidden');
+      const c = osConf();
+      localNotify('success', 'OpenSubtitles hazır', c.user ? `${c.user} olarak giriş yapıldı${c.allowed ? `, günde ${c.allowed} indirme` : ''}` : 'Anahtar kaydedildi (yalnızca bu tarayıcıda)');
+      osShow();
+    } catch (err) {
+      $('osPass').value = '';
+      osSave(prev.key ? prev : { langs: prev.langs });
+      osNote(err.message, true);
+    }
+  };
+  $('osSearch').onsubmit = async (e) => {
+    e.preventDefault();
+    if (osBusy) return;
+    const g = osGuess();
+    const q = $('osQuery').value.trim();
+    if (!q) return osNote('Aranacak bir ad yaz.', true);
+    const langs = (osConf().langs || ['tr', 'en']).slice().sort();
+    const p = new URLSearchParams({ query: q.toLocaleLowerCase('tr'), languages: langs.join(',') });
+    if (q === g.query) {
+      if (g.year) p.set('year', g.year);
+      if (g.season) { p.set('season_number', g.season); p.set('episode_number', g.episode); }
+    }
+    osBusy = true;
+    osNote('Aranıyor…');
+    $('osRes').innerHTML = '';
+    try {
+      const h = await fetch(`/api/rooms/${roomId}/moviehash`).then((r) => r.json()).catch(() => ({}));
+      if (h.hash) p.set('moviehash', h.hash);
+      const j = await osApi(`/subtitles?${p}`);
+      const order = osConf().langs || ['tr', 'en'];
+      osResults = (j.data || [])
+        .map((d) => d.attributes || {})
+        .filter((a) => a.files?.length)
+        .sort((a, b) => (b.moviehash_match ? 1 : 0) - (a.moviehash_match ? 1 : 0) || order.indexOf(a.language) - order.indexOf(b.language) || (b.download_count || 0) - (a.download_count || 0))
+        .slice(0, 40);
+      osRenderResults();
+      osNote(osResults.length ? `${j.total_count ?? osResults.length} sonuç. Birine dokununca odaya eklenir, herkes görür.` : 'Sonuç yok. Adı kısaltmayı ya da başka dil eklemeyi dene.');
+    } catch (err) {
+      osNote(err.message, true);
+      if (err.status === 401 || err.status === 403) $('osAcct').click();
+    } finally {
+      osBusy = false;
+    }
+  };
+  const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} B` : String(n || 0));
+  const osInRoom = (fid) => room.source?.subtitles.find((s) => s.osFileId === fid);
+  function osRenderResults() {
+    $('osRes').innerHTML = osResults
+      .map((a, i) => {
+        const f = a.files[0];
+        const fd = a.feature_details || {};
+        const what = [fd.title || fd.movie_name, fd.year, fd.season_number ? `S${String(fd.season_number).padStart(2, '0')}E${String(fd.episode_number || 0).padStart(2, '0')}` : ''].filter(Boolean).join(' · ');
+        const tags = [
+          a.moviehash_match ? '<b class="ostag ok">birebir</b>' : '',
+          osInRoom(f.file_id) ? '<b class="ostag">odada</b>' : '',
+          a.hearing_impaired ? '<span class="ostag dim" title="İşitme engelliler için">İE</span>' : '',
+          a.ai_translated || a.machine_translated ? '<span class="ostag dim" title="Makine çevirisi">çeviri</span>' : '',
+        ].join('');
+        return `<button type="button" class="ositem" role="listitem" data-i="${i}"><span class="osrel">${esc(a.release || f.file_name || 'Adsız')}</span><span class="osmeta"><b class="oslang">${esc((a.language || '?').toUpperCase())}</b><span>↓ ${fmtCount(a.download_count)}</span>${what ? `<span class="oswhat">${esc(what)}</span>` : ''}${tags}</span></button>`;
+      })
+      .join('');
+  }
+  function osDecode(buf) {
+    const utf8 = new TextDecoder('utf-8').decode(buf);
+    return utf8.includes('\uFFFD') ? new TextDecoder('windows-1254').decode(buf) : utf8; // eski Türkçe altyazılar
+  }
+  function selectSub(id) {
+    renderAvMenu();
+    $('sub1Sel').value = id;
+    if ($('sub1Sel').value === id) onAvChange('sub1');
+  }
+  $('osRes').onclick = async (e) => {
+    e.stopPropagation();
+    const b = e.target.closest('.ositem');
+    if (!b || osBusy) return;
+    const a = osResults[Number(b.dataset.i)];
+    const f = a.files[0];
+    const have = osInRoom(f.file_id);
+    if (have) {
+      selectSub(have.id);
+      return osNote(`Bu altyazı zaten odada; senin için seçildi.`);
+    }
+    osBusy = true;
+    b.classList.add('busy');
+    osNote('İndiriliyor…');
+    try {
+      const d = await osApi('/download', { method: 'POST', body: { file_id: f.file_id } });
+      const name = `${a.release || f.file_name || 'OpenSubtitles'}`.slice(0, 120);
+      // Dosyayı önce kendi tarayıcımız indirir; olmazsa bağlantıyı sunucu dener
+      let text = null;
+      try {
+        const fr = await fetch(d.link);
+        if (fr.ok) text = osDecode(await fr.arrayBuffer());
+      } catch {}
+      const r = await fetch(`/api/rooms/${roomId}/opensubtitles`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ link: d.link, text, fileId: f.file_id, name, lang: a.language, by: me?.name }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      // Kaynak güncellemesi WebSocket ile gelir; altyazı listede görününce seç
+      for (let k = 0; k < 30 && !room.source?.subtitles.some((s) => s.id === j.id); k++) await new Promise((res) => setTimeout(res, 100));
+      selectSub(j.id);
+      const left = d.remaining != null ? ` Bugün ${d.remaining} indirme hakkın kaldı${d.reset_time ? ` (${d.reset_time} sonra yenilenir)` : ''}.` : '';
+      osNote(`Eklendi ve seçildi; odadaki herkes listede görüyor.${left}`);
+      osRenderResults();
+    } catch (err) {
+      const quota = err.status === 406 || err.status === 429 || /quota|limit|allowed/i.test(err.message);
+      osNote(quota ? `İndirme hakkın doldu: ${err.message}` : err.message, true);
+    } finally {
+      osBusy = false;
+      b.classList.remove('busy');
+    }
+  };
 
   function applyTrackPrefs() {
     const eff = effective();

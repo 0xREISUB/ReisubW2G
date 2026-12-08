@@ -62,6 +62,12 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
   ve izleyicilere açık gelir. İzleyici kendi seçimini yapınca kişisel moda geçer. Ses ve altyazı da
   kalite gibi döner çarkla seçilir. Altyazı kaydırma,
   boyut ve dosya yükleme de var.
+- **OpenSubtitles**: Ses ve altyazı menüsündeki "Altyazı ara" ile aranır. Herkes kendi API anahtarını
+  kullanır: anahtar yalnızca kendi tarayıcısında saklanır, arama ve indirme oradan doğrudan
+  OpenSubtitles'a gider, indirme hakkı da o kişiden düşer (isteğe bağlı giriş, şifre saklanmaz).
+  İndirilen altyazı odaya eklenir ve herkes listede görür. Kurucu eklediyse oda varsayılanı olur. Aynı dosya
+  odada varsa yeniden indirilmez. Doğrudan MP4 dosyalarında dosya hash'iyle birebir eşleşen altyazılar
+  öne çıkar. Eski Türkçe kodlamalı (Windows-1254) dosyalar düzgün okunur.
 - **Bildirimler**: Sunucuda olan her şey (tarayıcı, yakalanan istekler, aday analizi, ön-yükleme,
   tampon durumu, hatalar, üye olayları) baloncuk + bildirim geçmişi olarak gösterilir. Ayrıca istatistik
   paneli, üye listesi (çözünürlük, tampon, sapma, ping), sohbet ve masaüstü bildirimi seçeneği bulunur.
@@ -99,7 +105,8 @@ public/           Arayüz (hls.js, özel kontroller, altyazı çizici)
 ```
 
 Proxy uçları: `/hls/:oda/master.m3u8`, `/hls/:oda/pl?u=`, `/hls/:oda/seg?u=`, `/file/:oda/media`,
-`/subs/:oda/:id.vtt`, alt kaliteler için `/hls/:oda/tx.m3u8?h=` ve `/hls/:oda/tx?h=&i=`.
+`/subs/:oda/:id.vtt`, alt kaliteler için `/hls/:oda/tx.m3u8?h=` ve `/hls/:oda/tx?h=&i=`. OpenSubtitles için
+`POST /api/rooms/:oda/opensubtitles` ve `GET /api/rooms/:oda/moviehash`.
 
 ## Test
 
