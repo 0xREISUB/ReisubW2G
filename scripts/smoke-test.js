@@ -7,9 +7,17 @@ const PAGE = process.argv[2] || 'http://localhost:8090/watch/hls';
 const BASE = process.argv[3] || 'http://localhost:3000';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Şifreli sunucu için: W2G_KEY ortam değişkeni
+let cookie = '';
+if (process.env.W2G_KEY) {
+  const r = await fetch(`${BASE}/login`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `key=${encodeURIComponent(process.env.W2G_KEY)}&next=/` });
+  cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+}
+const _fetch = globalThis.fetch;
+globalThis.fetch = (u, o = {}) => _fetch(u, { ...o, headers: { ...(o.headers || {}), cookie } });
 const { roomId, hostToken } = await fetch(`${BASE}/api/rooms`, { method: 'POST' }).then((r) => r.json());
 console.log('oda', roomId);
-const ws = new WebSocket(`${BASE.replace('http', 'ws')}/ws`);
+const ws = new WebSocket(`${BASE.replace('http', 'ws')}/ws`, { headers: { cookie } });
 let source = null;
 let state = null;
 let stats = null;

@@ -26,9 +26,12 @@ const fmtDur = (s) => {
 };
 
 export function classify(url, ct = '') {
-  const u = url.toLowerCase();
+  const low = url.toLowerCase();
   ct = (ct || '').toLowerCase();
-  if (u.startsWith('blob:') || u.startsWith('data:')) return null;
+  if (low.startsWith('blob:') || low.startsWith('data:')) return null;
+  // Uzantıya yalnızca yol kısmında bak: "sayfa/?src=film.m3u8" bir sayfadır, video değil
+  let u = low;
+  try { u = new URL(url).pathname.toLowerCase(); } catch {}
   if (/\.m3u8(\?|$)/.test(u) || ct.includes('mpegurl')) return 'hls';
   if (/\.mpd(\?|$)/.test(u) || ct.includes('dash+xml')) return 'dash';
   if (/\.(vtt|srt|ass|ssa)(\?|$)/.test(u) || ct.includes('text/vtt') || ct.includes('x-subrip')) return 'sub';
@@ -177,8 +180,11 @@ export class CaptureSession extends EventEmitter {
       this.notify('info', 'Doğrudan medya bağlantısı', `Tür: ${kind.toUpperCase()}, tarayıcı atlandı`);
       this.#setStatus('analyzing');
       await this.#addCandidate(this.url, kind, { referer: new URL(this.url).origin + '/' }, 'doğrudan');
-      this.#maybeAutoSelect(true);
-      return;
+      if (this.candidates.some((c) => !c.failed)) {
+        this.#maybeAutoSelect(true);
+        return;
+      }
+      this.notify('warn', 'Bağlantı doğrudan oynatılamadı', 'Sayfa olarak tarayıcıda açılıp video aranacak');
     }
     this.#setStatus('launching');
     this.notify('info', 'Tarayıcı hazırlanıyor', 'Kaynak yakalama için gizlilik yamalı Chrome açılıyor');
@@ -535,13 +541,15 @@ export class CaptureSession extends EventEmitter {
         if (!p.rangeOk) cand.note = 'Sunucu Range desteklemiyor';
       }
     } catch (e) {
+      cand.failed = true;
       cand.note = `Analiz hatası: ${e.message}`;
       this.notify('warn', 'Aday analiz edilemedi', `${e.message} — ${url.slice(0, 120)}`);
     }
     // Puanlama: uzun süre (reklam değil) + master + çözünürlük
     const estDur = cand.duration || (cand.size ? cand.size / 250000 : 0); // ~2 Mbps varsayımı
     cand.score = Math.min(estDur, 36000) * 10 + cand.maxHeight + (cand.isMaster ? 500 : 0) + cand.audios * 50 + cand.subs * 50;
-    cand.strong = estDur >= 180 || cand.live;
+    if (cand.failed) cand.score = -1;
+    cand.strong = !cand.failed && (estDur >= 180 || cand.live);
     if (estDur && estDur < 90 && !cand.live) cand.note ||= 'Kısa — reklam olabilir';
     this.candidates.push(cand);
     this.candidates.sort((a, b) => b.score - a.score);
@@ -559,13 +567,15 @@ export class CaptureSession extends EventEmitter {
 
   #maybeAutoSelect(force) {
     if (this.selectedId) return;
-    const strong = this.candidates.find((c) => c.strong);
+    const usable = () => this.candidates.filter((c) => !c.failed);
+    const strong = usable().find((c) => c.strong);
     if (!strong && !force) return;
+    if (!usable().length) return;
     clearTimeout(this.autoTimer);
     // Diğer çözünürlükler/master gelsin diye kısa bir bekleme
     this.autoTimer = setTimeout(() => {
-      if (this.selectedId || !this.candidates.length) return;
-      const best = this.candidates[0];
+      const best = usable()[0];
+      if (this.selectedId || !best) return;
       this.notify('success', 'Otomatik kaynak seçimi', `${best.kind.toUpperCase()} puan ${Math.round(best.score)} — ${best.url.slice(0, 120)}`);
       this.select(best.id, true);
     }, force ? 100 : 4000);

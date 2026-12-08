@@ -97,6 +97,7 @@ export class Source {
       const { text, finalUrl } = this.candidate.inlineText
         ? { text: this.candidate.inlineText, finalUrl: this.url }
         : await upstreamText(this.url, this.headers);
+      if (!text.trimStart().startsWith('#EXTM3U')) throw new Error('Kaynak bir m3u8 playlist değil (HTML ya da hata sayfası döndü)');
       if (this.candidate.inlineText) n('info', 'Gizli playlist kullanılıyor', 'Sayfanın bellekte oluşturduğu m3u8 sunucuya alındı; göreli yollar çerçeve adresine göre çözülüyor');
       this.url = finalUrl;
       this.masterRaw = text;
