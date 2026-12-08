@@ -3,39 +3,53 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>w2g — birlikte izle</title>
+  <title>w2g · birlikte izle</title>
+  <link rel="stylesheet" href="/fonts/instrument/index.css" />
+  <link rel="stylesheet" href="/fonts/bricolage/index.css" />
   <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body class="landing">
-  <main class="landing-card">
-    <h1>w2g<span>birlikte izle</span></h1>
-    <p class="muted">Bir oda aç, izlemek istediğin sayfanın bağlantısını ver. Sunucu videonun kaynağını yakalar, en yüksek çözünürlüğü 400 MB'lık tampona alır ve odadaki herkes aynı anda izler.</p>
-    <label>Adın <input id="name" maxlength="24" placeholder="Örn. Yusuf" /></label>
-    <button id="create" class="primary">Yeni oda aç</button>
-    <div class="or">ya da</div>
-    <div class="row">
-      <input id="code" placeholder="Oda kodu" maxlength="12" />
-      <button id="join">Katıl</button>
-    </div>
-    <p id="err" class="err"></p>
-  </main>
+  <section class="marquee">
+    <span class="brand">w2g</span>
+    <h1>Aynı film, aynı saniye.</h1>
+    <p>Bir oda aç, film sayfasının bağlantısını yapıştır. Videoyu biz bulur, en iyi kalitede hazırlarız; durdur dediğinde herkes durur, başlat dediğinde herkes başlar.</p>
+  </section>
+  <section class="entry">
+    <form id="form">
+      <h2>Odaya gir</h2>
+      <label>Görünecek adın <input id="name" maxlength="24" placeholder="Örn. Yusuf" autocomplete="nickname" /></label>
+      <button class="btn primary" id="create" type="submit">Yeni oda aç</button>
+      <div class="divider">ya da bir odaya katıl</div>
+      <div class="row">
+        <input id="code" placeholder="Oda kodu ya da davet bağlantısı" autocomplete="off" />
+        <button class="btn" id="join" type="button">Katıl</button>
+      </div>
+      <p id="err" class="err" role="alert"></p>
+    </form>
+  </section>
   <script>
     const nameEl = document.getElementById('name');
     nameEl.value = localStorage.getItem('w2g-name') || '';
     const saveName = () => localStorage.setItem('w2g-name', nameEl.value.trim() || 'Misafir');
-    document.getElementById('create').onclick = async () => {
+    document.getElementById('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
       saveName();
       const r = await fetch('/api/rooms', { method: 'POST' }).then((r) => r.json());
       localStorage.setItem('w2g-host-' + r.roomId, r.hostToken);
       location.href = '/r/' + r.roomId;
-    };
-    document.getElementById('join').onclick = async () => {
+    });
+    const join = async () => {
       saveName();
-      const code = document.getElementById('code').value.trim().split('/').pop();
+      const code = document.getElementById('code').value.trim().replace(/\/+$/, '').split('/').pop();
+      if (!code) return (document.getElementById('err').textContent = 'Oda kodunu ya da davet bağlantısını yapıştır');
       const r = await fetch('/api/rooms/' + encodeURIComponent(code));
-      if (!r.ok) return (document.getElementById('err').textContent = 'Oda bulunamadı');
+      if (!r.ok) return (document.getElementById('err').textContent = 'Bu kodla açık bir oda yok. Kodu kontrol et ya da yeni oda aç.');
       location.href = '/r/' + code;
     };
+    document.getElementById('join').addEventListener('click', join);
+    document.getElementById('code').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); join(); }
+    });
   </script>
 </body>
 </html>

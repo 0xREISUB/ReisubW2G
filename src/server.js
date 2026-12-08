@@ -13,6 +13,8 @@ const PORT = Number(process.env.PORT || 3000);
 const app = express();
 app.use(express.json({ limit: '5mb' }));
 app.use(express.static(path.join(ROOT, 'public')));
+app.use('/fonts/bricolage', express.static(path.join(ROOT, 'node_modules/@fontsource-variable/bricolage-grotesque')));
+app.use('/fonts/instrument', express.static(path.join(ROOT, 'node_modules/@fontsource-variable/instrument-sans')));
 app.get('/vendor/hls.js', (req, res) => res.sendFile(path.join(ROOT, 'node_modules/hls.js/dist/hls.min.js')));
 
 app.post('/api/rooms', (req, res) => {
