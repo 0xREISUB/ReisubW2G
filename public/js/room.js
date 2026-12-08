@@ -745,6 +745,9 @@
     const s = room.state;
     const active = s.playing || s.phase === 'preparing';
     $('playIcon').setAttribute('d', active ? ICON_PAUSE : ICON_PLAY);
+    $('bigPlayIcon').setAttribute('d', active ? ICON_PAUSE : ICON_PLAY);
+    $('player').classList.toggle('nosrc', !room.source);
+    if (!s.playing) wake();
     $('playBtn').title = active ? 'Herkes için durdur (Boşluk)' : 'Herkes için oynat (Boşluk)';
     const ov = $('overlay');
     if (s.phase === 'preparing') {
@@ -794,8 +797,8 @@
     $('timeText').textContent = `${fmt(t)} / ${fmt(dur)}`;
     if (dur > 0) {
       const p = (x) => `${Math.max(0, Math.min(100, (x / dur) * 100))}%`;
-      $('progBar').style.width = p(t);
-      $('knob').style.left = p(t);
+      if (!$('seek').classList.contains('drag')) $('progBar').style.width = p(t);
+      if (!$('seek').classList.contains('drag')) $('knob').style.left = p(t);
       $('bufBar').style.left = p(t);
       $('bufBar').style.width = p(bufferedAhead());
       const pf = stats?.prefetch;
@@ -837,25 +840,169 @@
   $('playBtn').onclick = togglePlay;
   $('back10').onclick = () => seekTo(expectedPos() - 10);
   $('fwd10').onclick = () => seekTo(expectedPos() + 10);
-  video.addEventListener('click', togglePlay);
-  video.addEventListener('dblclick', () => $('fsBtn').click());
   const seekEl = $('seek');
   const posFromEvent = (e) => {
     const r = seekEl.getBoundingClientRect();
     const dur = room.source?.duration || video.duration || 0;
     return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur;
   };
-  seekEl.onclick = (e) => seekTo(posFromEvent(e));
-  seekEl.onmousemove = (e) => {
+  // Sürükleyerek atlama (fare, dokunma, kalem)
+  let seekDrag = false;
+  const seekTip = (e) => {
     const h = $('seekHover');
     h.classList.remove('hidden');
     h.textContent = fmt(posFromEvent(e));
-    h.style.left = `${e.clientX - seekEl.getBoundingClientRect().left}px`;
+    h.style.left = `${Math.max(0, Math.min(e.clientX - seekEl.getBoundingClientRect().left, seekEl.clientWidth))}px`;
   };
-  seekEl.onmouseleave = () => $('seekHover').classList.add('hidden');
+  seekEl.addEventListener('pointerdown', (e) => {
+    if (!room.source) return;
+    seekDrag = true;
+    seekEl.setPointerCapture(e.pointerId);
+    seekEl.classList.add('drag');
+    seekTip(e);
+    wake();
+  });
+  seekEl.addEventListener('pointermove', (e) => {
+    if (seekDrag || e.pointerType === 'mouse') seekTip(e);
+    if (seekDrag) {
+      const dur = room.source?.duration || video.duration || 0;
+      if (dur) $('progBar').style.width = $('knob').style.left = `${(posFromEvent(e) / dur) * 100}%`;
+      wake();
+    }
+  });
+  const endSeek = (e, commit) => {
+    if (!seekDrag) return;
+    seekDrag = false;
+    seekEl.classList.remove('drag');
+    if (commit) seekTo(posFromEvent(e));
+    if (e.pointerType !== 'mouse') $('seekHover').classList.add('hidden');
+  };
+  seekEl.addEventListener('pointerup', (e) => endSeek(e, true));
+  seekEl.addEventListener('pointercancel', (e) => endSeek(e, false));
+  seekEl.onmouseleave = () => { if (!seekDrag) $('seekHover').classList.add('hidden'); };
   $('muteBtn').onclick = () => { video.muted = !video.muted; if (!video.muted && video.volume === 0) video.volume = 1; $('vol').value = video.muted ? 0 : video.volume; renderState(); };
   $('vol').oninput = (e) => { video.volume = Number(e.target.value); video.muted = video.volume === 0; renderState(); };
-  $('fsBtn').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $('player').requestFullscreen());
+  $('fsBtn').onclick = () => toggleFs();
+  $('bigPlay').onclick = () => { togglePlay(); wake(); };
+
+  // ---- oynatıcı yüzeyi: fare ile tık = oynat/durdur, çift tık = tam ekran;
+  // dokunmada tek dokunuş = kontrolleri göster/gizle, kenarlara çift dokunuş = 10 sn atla
+  const player = $('player');
+  const tz = $('tapzone');
+  const coarse = matchMedia('(pointer: coarse)');
+  const markTouch = (on) => player.classList.toggle('touch', on);
+  markTouch(coarse.matches);
+  let lastPointer = coarse.matches ? 'touch' : 'mouse';
+  player.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; markTouch(e.pointerType !== 'mouse'); }, true);
+  player.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') wake(); });
+  tz.addEventListener('click', () => { if (lastPointer === 'mouse') { togglePlay(); wake(); } });
+  tz.addEventListener('dblclick', () => { if (lastPointer === 'mouse') toggleFs(); });
+  let lastTapAt = 0, lastTapSide = 0, tapTimer = null, pendingSkip = 0, skipTimer = null;
+  const showSkip = (side) => {
+    const fx = side < 0 ? $('fxBack') : $('fxFwd');
+    fx.querySelector('span').textContent = `${pendingSkip > 0 ? '+' : '−'}${Math.abs(pendingSkip)} sn`;
+    fx.classList.remove('show');
+    void fx.offsetWidth; // animasyonu yeniden başlat
+    fx.classList.add('show');
+  };
+  tz.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const r = tz.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const side = x < 0.35 ? -1 : x > 0.65 ? 1 : 0;
+    const now = performance.now();
+    if (room.source && side && side === lastTapSide && now - lastTapAt < 320) {
+      // Çift (ya da art arda) dokunuş: atlamaları biriktirip tek seferde gönder
+      clearTimeout(tapTimer);
+      tapTimer = null;
+      if (Math.sign(pendingSkip) !== side) pendingSkip = 0;
+      pendingSkip += side * 10;
+      showSkip(side);
+      lastTapAt = now;
+      clearTimeout(skipTimer);
+      skipTimer = setTimeout(() => { seekTo(expectedPos() + pendingSkip); pendingSkip = 0; }, 550);
+      return;
+    }
+    lastTapAt = now;
+    lastTapSide = side;
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => {
+      tapTimer = null;
+      if (!$('fsChatForm').classList.contains('hidden') && !$('fsChatInput').value) return closeFsChat();
+      if (player.classList.contains('idle')) wake();
+      else if (room.state.playing) player.classList.add('idle');
+    }, side ? 280 : 0);
+  });
+
+  // ---- tam ekran: destekleyen tarayıcıda gerçek tam ekran, iPhone/iPad'de sayfa içi tam ekran
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const inFs = () => !!fsElement() || player.classList.contains('pseudo-fs');
+  function setPseudoFs(on) {
+    player.classList.toggle('pseudo-fs', on);
+    document.body.classList.toggle('noscroll', on);
+    onFsChange();
+  }
+  async function toggleFs() {
+    if (inFs()) {
+      if (player.classList.contains('pseudo-fs')) setPseudoFs(false);
+      else (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      return;
+    }
+    const req = player.requestFullscreen || player.webkitRequestFullscreen;
+    if (req && !isIOS) {
+      try {
+        await req.call(player, { navigationUI: 'hide' });
+        screen.orientation?.lock?.('landscape').catch(() => {});
+        return;
+      } catch {}
+    }
+    setPseudoFs(true);
+  }
+  function onFsChange() {
+    const on = inFs();
+    player.classList.toggle('fs', on);
+    $('fsBtn').title = on ? 'Tam ekrandan çık (F)' : 'Tam ekran (F)';
+    if (!on) closeFsChat();
+    wake();
+  }
+  document.addEventListener('fullscreenchange', onFsChange);
+  document.addEventListener('webkitfullscreenchange', onFsChange);
+
+  // ---- tam ekran sohbet: sağ altta akan mesajlar (20 sn sonra kaybolur) ve oynatıcı içinden yazma
+  const FS_CHAT_TTL = 20000;
+  function fsChatPush(html, cls = '') {
+    const box = $('fsChat');
+    const el = document.createElement('div');
+    el.className = `fsmsg ${cls}`;
+    el.innerHTML = html;
+    box.appendChild(el);
+    while (box.children.length > 8) box.firstChild.remove();
+    setTimeout(() => {
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 700);
+    }, FS_CHAT_TTL);
+  }
+  function openFsChat() {
+    $('fsChatForm').classList.remove('hidden');
+    player.classList.add('chatting');
+    $('fsChatInput').focus();
+  }
+  function closeFsChat() {
+    $('fsChatForm').classList.add('hidden');
+    player.classList.remove('chatting');
+    $('fsChatInput').blur();
+  }
+  $('chatBtn').onclick = () => ($('fsChatForm').classList.contains('hidden') ? openFsChat() : closeFsChat());
+  $('fsChatForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('fsChatInput').value.trim();
+    if (text) send({ type: 'chat', text });
+    $('fsChatInput').value = '';
+  });
+  $('fsChatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFsChat(); }
+  });
   document.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || document.activeElement?.id === 'shot') return;
@@ -864,16 +1011,23 @@
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     else if (e.key === 'ArrowLeft') seekTo(expectedPos() - 10);
     else if (e.key === 'ArrowRight') seekTo(expectedPos() + 10);
-    else if (e.key === 'f') $('fsBtn').click();
+    else if (e.key === 'f') toggleFs();
     else if (e.key === 'm') $('muteBtn').click();
+    else if (e.key === 'Escape' && player.classList.contains('pseudo-fs')) setPseudoFs(false);
+    else if ((e.key === 'Enter' || e.key === 'c') && inFs()) { e.preventDefault(); openFsChat(); }
   });
   let idleTimer;
-  const wake = () => {
-    $('player').classList.remove('idle');
+  function wake() {
+    const p = $('player');
+    p.classList.remove('idle');
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { if ($('avMenu').classList.contains('hidden')) $('player').classList.add('idle'); }, 2500);
-  };
-  $('player').addEventListener('mousemove', wake);
+    // Duraklatılmışken, menü açıkken ya da sürüklerken kontroller açık kalır
+    const hide = () => {
+      if (!room.state.playing || !$('avMenu').classList.contains('hidden') || p.querySelector('.seek.drag')) return wake();
+      p.classList.add('idle');
+    };
+    idleTimer = setTimeout(hide, p.classList.contains('touch') ? 3500 : 2500);
+  }
   $('player').addEventListener('focusin', wake);
 
   // ------------------------------------------------------------------ yan panel
@@ -984,6 +1138,7 @@
       el.innerHTML = `${avatar(c.name)}<div>${cont ? '' : `<div class="who"><b>${esc(c.name)}</b><time>${time}</time></div>`}<div class="txt">${esc(c.text)}</div></div>`;
       $('chatList').appendChild(el);
     });
+    if (!silent) fsChatPush(`<b style="color:${colorFor(c.name)}">${esc(c.name)}</b> ${esc(c.text)}`, c.name === myName ? 'mine' : '');
     if (!silent && currentTab !== 'chat') {
       unreadChat++;
       $('chatCnt').textContent = unreadChat;
@@ -991,17 +1146,18 @@
       toast('info', c.name, c.text);
     }
   }
-  function addSys(item) {
+  function addSys(item, silent) {
+    const title = item.title.replace(/^[▶⏸⏩]\s*/u, '');
     stickToBottom(() => {
       $('chatList').querySelector('.chatempty')?.remove();
       lastChatAuthor = null;
-      const title = item.title.replace(/^[▶⏸⏩]\s*/u, '');
       const time = new Date(item.ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
       const el = document.createElement('div');
       el.className = 'sysmsg';
       el.innerHTML = `<b>${esc(title)}</b>${item.detail ? `, ${esc(item.detail)}` : ''} <span>${time}</span>`;
       $('chatList').appendChild(el);
     });
+    if (!silent) fsChatPush(`${esc(title)}${item.detail ? `, ${esc(item.detail)}` : ''}`, 'sys');
   }
   $('chatForm').addEventListener('submit', (e) => {
     e.preventDefault();

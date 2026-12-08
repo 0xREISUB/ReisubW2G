@@ -34,6 +34,7 @@
         <div class="glow" id="glow" aria-hidden="true"></div>
         <div class="player idle" id="player">
           <video id="video" playsinline preload="auto"></video>
+          <div class="tapzone" id="tapzone"></div>
           <canvas id="ambient" width="16" height="9" hidden></canvas>
           <div class="empty" id="empty">
             <h2 class="display">Perde boş</h2>
@@ -41,7 +42,15 @@
             <button class="btn primary" id="emptyAdd">Video ekle</button>
           </div>
           <div class="subs" id="subs"><div class="sub2"></div><div class="sub1"></div></div>
+          <div class="tapfx back" id="fxBack" aria-hidden="true"><span></span></div>
+          <div class="tapfx fwd" id="fxFwd" aria-hidden="true"><span></span></div>
+          <button class="bigplay" id="bigPlay" aria-label="Oynat / durdur"><svg viewBox="0 0 24 24"><path id="bigPlayIcon" d="M7 4.5v15l13-7.5z" /></svg></button>
           <div class="overlay hidden" id="overlay"><div class="ovbox" id="overlayBox"></div></div>
+          <div class="fschat" id="fsChat" aria-live="polite"></div>
+          <form class="fsinput hidden" id="fsChatForm">
+            <input id="fsChatInput" maxlength="500" placeholder="Mesaj yaz, Enter ile gönder" autocomplete="off" enterkeyhint="send" aria-label="Sohbet mesajı" />
+            <button class="btn primary sm">Gönder</button>
+          </form>
 
           <div class="controls" id="controls">
             <div class="seek" id="seek">
@@ -60,6 +69,7 @@
               <span class="spacer"></span>
               <label class="qsel" title="Çözünürlük yalnızca senin için"><select id="quality" aria-label="Çözünürlük"><option value="auto">Otomatik</option></select></label>
               <button class="cbtn" id="avBtn" title="Ses ve altyazı" aria-label="Ses ve altyazı"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M7 13h4M13 13h4M7 16h7" /></svg></button>
+              <button class="cbtn fsonly" id="chatBtn" title="Sohbete yaz (Enter)" aria-label="Sohbete yaz"><svg viewBox="0 0 24 24"><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z" /></svg></button>
               <button class="cbtn" id="fsBtn" title="Tam ekran (F)" aria-label="Tam ekran"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>
             </div>
           </div>

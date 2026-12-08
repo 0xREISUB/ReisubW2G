@@ -406,16 +406,20 @@ export class Source {
       // Süre bilinmeden pozisyon->bayt eşlemesi yapılamaz; yine de baştan yükle
     }
 
-    // Kilometre taşı bildirimleri
+    // Tampon bildirimleri: ara adımlar sadece günlüğe; "doldu" bir kez; sonrasında yalnızca sorun olursa
     const mb = totalAheadBytes / MB;
     const step = Math.floor(mb / 50);
     if (step > pf.lastMilestone) {
       pf.lastMilestone = step;
-      this.room.notify('info', `Tampon: ${mb.toFixed(0)} MB`, `İleride ~${fmtTime(pf.aheadSec)} hazır · ${(pf.rateBps / MB * 8).toFixed(1)} Mbit/s`);
+      this.room.notify('debug', `Tampon: ${mb.toFixed(0)} MB`, `İleride ~${fmtTime(pf.aheadSec)} hazır · ${(pf.rateBps / MB * 8).toFixed(1)} Mbit/s`);
     } else if (step < pf.lastMilestone - 1) pf.lastMilestone = step; // sarma sonrası sıfırla
     budgetFull = budgetFull && queue.length === 0 && this.active === 0;
-    if (budgetFull && !pf.budgetFull) this.room.notify('success', `${(this.cache.maxBytes / MB).toFixed(0)} MB tampon doldu`, `İleride ~${fmtTime(pf.aheadSec)} sunucuda hazır; izledikçe ilerleyecek`);
+    if (budgetFull && !pf.fullNotified) {
+      pf.fullNotified = true;
+      this.room.notify('success', `${(this.cache.maxBytes / MB).toFixed(0)} MB tampon doldu`, `İleride ~${fmtTime(pf.aheadSec)} sunucuda hazır. Bundan sonra yalnızca tampon yetişmezse haber verilecek.`);
+    }
     pf.budgetFull = budgetFull;
+    this.#watchHealth(pf, budgetFull, allDone);
     if (allDone && !pf.done && !this.live) this.room.notify('success', 'Videonun sonuna kadar önbelleğe alındı', `${fmtTime(pos)} → son`);
     pf.done = allDone && !this.live;
 
@@ -429,10 +433,50 @@ export class Source {
       })
         .catch((e) => {
           pf.failed++;
-          if (pf.failed % 5 === 1) this.room.notify('error', 'Ön-yükleme hatası', `${e.message} — ${(it.url || this.url).slice(0, 120)}`);
+          pf.lastFailAt = Date.now();
+          pf.lastErr = e.message;
+          if (Date.now() - (pf.lastErrNotify || 0) > 30000) {
+            pf.lastErrNotify = Date.now();
+            this.room.notify('error', 'Ön-yükleme hatası', `${e.message} — ${(it.url || this.url).slice(0, 120)}`);
+          }
         })
         .finally(() => this.active--);
     }
+  }
+
+  // Tampon sağlığı: oynarken ileride az video kaldıysa sebebiyle birlikte uyar
+  #watchHealth(pf, budgetFull, allDone) {
+    const now = Date.now();
+    pf.startedAt ||= now;
+    const playing = this.room.state.playing;
+    const n = (lvl, t, d) => this.room.notify(lvl, t, d);
+    const needBps = this.kind === 'hls' ? this.variants[0]?.bandwidth || 0 : this.size && this.duration ? (this.size * 8) / this.duration : 0;
+    const haveBps = pf.rateBps * 8;
+    const mbit = (b) => `${(b / 1e6).toFixed(1)} Mbit/s`;
+    // Tampon dolu ama çok az süreye yetiyor: önbellek bu video için küçük
+    if (budgetFull && !allDone && pf.aheadSec < 60 && !pf.smallWarned && now - pf.startedAt > 5000) {
+      pf.smallWarned = true;
+      n('warn', 'Tampon bu video için küçük', `${(this.cache.maxBytes / MB).toFixed(0)} MB sadece ~${fmtTime(pf.aheadSec)} ileriye yetiyor (yüksek bitrate). Sunucuda CACHE_MB değerini artırabilirsin.`);
+    }
+    const low = playing && !allDone && !budgetFull && pf.aheadSec < 30 && now - pf.startedAt > 20000;
+    if (!low) {
+      pf.lowSince = 0;
+      if (pf.unhealthy && pf.aheadSec > 60) {
+        pf.unhealthy = false;
+        n('success', 'Tampon toparlandı', `İleride ~${fmtTime(pf.aheadSec)} hazır`);
+      }
+      return;
+    }
+    pf.lowSince ||= now;
+    if (now - pf.lowSince < 12000 || now - (pf.lastWarnAt || 0) < 60000) return; // atlama sonrası kısa düşüşleri yok say
+    pf.lastWarnAt = now;
+    pf.unhealthy = true;
+    let why;
+    if (pf.lastFailAt && now - pf.lastFailAt < 30000) why = `kaynak sunucu hata veriyor (${pf.lastErr || 'bilinmeyen hata'})`;
+    else if (needBps && haveBps < needBps * 1.1) why = `indirme ${mbit(haveBps)}, video ${mbit(needBps)} istiyor; kaynak sunucu yavaş`;
+    else if (!haveBps) why = 'kaynak sunucudan veri gelmiyor';
+    else why = `indirme ${mbit(haveBps)}; kısa süreli yavaşlama olabilir`;
+    n('warn', 'Tampon yetişmiyor', `İleride sadece ~${fmtTime(pf.aheadSec)} hazır: ${why}`);
   }
 
   // ---- Altyazılar ----
