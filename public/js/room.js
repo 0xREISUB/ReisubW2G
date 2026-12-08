@@ -503,40 +503,87 @@
     renderQuality();
   }
   function updateQualityLabel() { renderQuality(); }
+  // Kalite seçimi: döner çark. Ortadaki satır seçilidir; çevirme bitince uygulanır.
+  const ITEM_H = 38;
+  let wheelOpts = [];
+  let wheelTimer = null;
+  const wheel = $('qWheel');
+  const qCurrentVal = () => (!hls || prefs.quality === 'auto' || !hls.levels.some((l) => l.height === Number(prefs.quality)) ? 'auto' : prefs.quality);
   function renderQuality() {
-    const levels = hls ? hls.levels.map((l, i) => ({ l, i })).sort((a, b) => b.l.height - a.l.height || b.l.bitrate - a.l.bitrate) : [];
     const cur = hls?.levels[hls.currentLevel];
-    const auto = !hls || prefs.quality === 'auto' || !levels.some(({ l }) => l.height === Number(prefs.quality));
+    const auto = qCurrentVal() === 'auto';
     const shownH = auto ? cur?.height : Number(prefs.quality);
     $('qLabel').innerHTML = !hls ? (room.source?.kind === 'file' ? 'Orijinal' : 'Otomatik') : auto ? (cur ? `<span class="qauto">Otomatik · </span>${cur.height}p` : 'Otomatik') : `${prefs.quality}p`;
     const tag = shownH ? qTag(shownH) : '';
     $('qBadge').textContent = tag;
     $('qBadge').classList.toggle('hidden', !tag);
-    const check = '<svg class="qcheck" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>';
-    if (!hls) {
-      $('qList').innerHTML = `<div class="qitem on" aria-disabled="true">${check}<span class="qname">${room.source?.kind === 'file' ? 'Orijinal dosya' : 'Tarayıcının seçtiği'}</span><span class="qdesc">Bu kaynakta tek kalite var</span></div>`;
-      return;
-    }
-    const item = (val, name, tagTxt, desc, on) => `<button class="qitem${on ? ' on' : ''}" role="menuitemradio" aria-checked="${on}" data-q="${val}">${check}<span class="qname">${name}${tagTxt ? ` <span class="qtag">${tagTxt}</span>` : ''}</span><span class="qdesc">${desc}</span></button>`;
-    $('qList').innerHTML =
-      item('auto', 'Otomatik', '', cur ? `Şu an ${cur.height}p` : 'Bağlantına göre', auto) +
-      levels.map(({ l }) => item(String(l.height), `${l.height}p`, qTag(l.height), l.bitrate ? `${(l.bitrate / 1e6).toFixed(1)} Mbit/s` : '', !auto && l.height === Number(prefs.quality))).join('');
+    const autoDesc = $('qList').querySelector('[data-q="auto"] .qdesc');
+    if (autoDesc) autoDesc.textContent = cur ? `şu an ${cur.height}p` : '';
   }
+  function buildWheel() {
+    if (!hls) {
+      wheelOpts = [{ val: 'auto', name: room.source?.kind === 'file' ? 'Orijinal dosya' : 'Tarayıcının seçtiği', tag: '', desc: 'tek kalite' }];
+    } else {
+      const cur = hls.levels[hls.currentLevel];
+      const levels = hls.levels.map((l) => l).sort((x, y) => y.height - x.height || y.bitrate - x.bitrate).filter((l, i, arr) => arr.findIndex((z) => z.height === l.height) === i);
+      wheelOpts = [{ val: 'auto', name: 'Otomatik', tag: '', desc: cur ? `şu an ${cur.height}p` : '' }, ...levels.map((l) => ({ val: String(l.height), name: `${l.height}p`, tag: qTag(l.height), desc: l.bitrate ? `${(l.bitrate / 1e6).toFixed(1)} Mbit/s` : '' }))];
+    }
+    // Oynatıcıya sığacak kadar satır göster (3 ya da 5)
+    const room4 = $('player').classList.contains('fs') || innerWidth <= 600 ? 999 : $('player').clientHeight - 200;
+    const rows = wheelOpts.length >= 4 && room4 >= 5 * ITEM_H ? 5 : 3;
+    $('qWheelWrap').style.setProperty('--rows', rows);
+    $('qList').innerHTML = wheelOpts
+      .map((o, i) => `<div class="witem" role="option" data-i="${i}" data-q="${o.val}"><span class="qname">${o.name}${o.tag ? ` <span class="qtag">${o.tag}</span>` : ''}</span><span class="qdesc">${o.desc}</span></div>`)
+      .join('');
+  }
+  function paintWheel() {
+    const c = wheel.scrollTop / ITEM_H;
+    const mid = Math.round(c);
+    $('qList').querySelectorAll('.witem').forEach((el, i) => {
+      const d = i - c;
+      el.style.transform = `rotateX(${(-d * 22).toFixed(1)}deg)`;
+      el.style.opacity = String(Math.max(0.12, 1 - Math.abs(d) * 0.32));
+      el.classList.toggle('on', i === mid);
+      el.setAttribute('aria-selected', String(i === mid));
+    });
+  }
+  const scrollWheelTo = (i, smooth) => wheel.scrollTo({ top: Math.max(0, Math.min(wheelOpts.length - 1, i)) * ITEM_H, behavior: smooth ? 'smooth' : 'auto' });
+  function commitWheel() {
+    const o = wheelOpts[Math.round(wheel.scrollTop / ITEM_H)];
+    if (!o || !hls || o.val === qCurrentVal()) return;
+    prefs.quality = o.val;
+    savePrefs();
+    applyQualityPref();
+    localNotify('info', 'Görüntü kalitesi kaydedildi', o.val === 'auto' ? 'Bağlantına göre otomatik' : `${o.val}p, yalnızca senin için`);
+  }
+  wheel.addEventListener('scroll', () => {
+    requestAnimationFrame(paintWheel);
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(commitWheel, 260);
+    wake();
+  });
+  $('qList').addEventListener('click', (e) => {
+    const it = e.target.closest('.witem');
+    if (it) scrollWheelTo(Number(it.dataset.i), true);
+  });
+  wheel.addEventListener('keydown', (e) => {
+    const i = Math.round(wheel.scrollTop / ITEM_H);
+    if (e.key === 'ArrowUp') { e.preventDefault(); scrollWheelTo(i - 1, true); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); scrollWheelTo(i + 1, true); }
+    else if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); qOpen(false); $('qBtn').focus(); }
+  });
   const qOpen = (on) => {
     $('qMenu').classList.toggle('hidden', !on);
     $('qBtn').setAttribute('aria-expanded', String(on));
-    if (on) { $('avMenu').classList.add('hidden'); renderQuality(); }
+    if (!on) return;
+    $('avMenu').classList.add('hidden');
+    buildWheel();
+    const sel = Math.max(0, wheelOpts.findIndex((o) => o.val === qCurrentVal()));
+    scrollWheelTo(sel, false);
+    paintWheel();
+    wheel.focus({ preventScroll: true });
   };
   $('qBtn').onclick = (e) => { e.stopPropagation(); qOpen($('qMenu').classList.contains('hidden')); };
-  $('qList').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-q]');
-    if (!b || !hls) return;
-    prefs.quality = b.dataset.q;
-    savePrefs();
-    applyQualityPref();
-    qOpen(false);
-    localNotify('info', 'Görüntü kalitesi kaydedildi', prefs.quality === 'auto' ? 'Bağlantına göre otomatik' : `${prefs.quality}p, yalnızca senin için`);
-  });
   document.addEventListener('click', (e) => {
     if (!$('qMenu').contains(e.target) && !$('qBtn').contains(e.target)) qOpen(false);
   });
@@ -617,7 +664,8 @@
   $('subOffset').oninput = (e) => { prefs.subOffset = Number(e.target.value); $('offVal').textContent = `${prefs.subOffset.toFixed(1)} sn`; };
   $('subSize').value = prefs.subSize;
   $('subs').style.setProperty('--subsize', prefs.subSize + 'px');
-  $('subSize').oninput = (e) => { prefs.subSize = Number(e.target.value); $('subs').style.setProperty('--subsize', prefs.subSize + 'px'); savePrefs(); };
+  $('sizeVal').textContent = `${prefs.subSize} px`;
+  $('subSize').oninput = (e) => { prefs.subSize = Number(e.target.value); $('sizeVal').textContent = `${prefs.subSize} px`; $('subs').style.setProperty('--subsize', prefs.subSize + 'px'); savePrefs(); };
   $('addSubBtn').onclick = () => $('subFile').click();
   $('subFile').onchange = async (e) => {
     const f = e.target.files[0];

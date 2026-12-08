@@ -74,9 +74,13 @@
             </div>
           </div>
 
-          <div class="popover qmenu hidden" id="qMenu" role="menu" aria-label="Görüntü kalitesi">
-            <div class="qhead"><h3>Görüntü kalitesi</h3><span class="hint">Yalnızca senin için</span></div>
-            <div class="qlist" id="qList"></div>
+          <div class="popover qmenu hidden" id="qMenu" aria-label="Görüntü kalitesi">
+            <div class="qhead"><h3>Kalite</h3><span class="hint">yalnızca senin için</span></div>
+            <div class="wheelwrap" id="qWheelWrap">
+              <div class="wheelband" aria-hidden="true"></div>
+              <div class="wheel" id="qWheel" tabindex="0" role="listbox" aria-label="Çevirerek kalite seç"><div class="wheeltrack" id="qList"></div></div>
+            </div>
+            <p class="hint qfoot">Çevir ya da dokun; ortadaki seçilir</p>
           </div>
 
           <div class="popover hidden" id="avMenu" role="dialog" aria-label="Ses ve altyazı">
@@ -89,8 +93,8 @@
             <label class="field">Altyazı <select id="sub1Sel"></select></label>
             <label class="field">İkinci altyazı <select id="sub2Sel"></select></label>
             <div class="row2">
-              <label class="field">Kaydır <span class="val" id="offVal">0.0 sn</span><input type="range" id="subOffset" min="-10" max="10" step="0.1" value="0" /></label>
-              <label class="field">Boyut<input type="range" id="subSize" min="14" max="48" step="1" value="26" /></label>
+              <label class="field"><span class="fhead">Kaydır <span class="val" id="offVal">0.0 sn</span></span><input type="range" id="subOffset" min="-10" max="10" step="0.1" value="0" /></label>
+              <label class="field"><span class="fhead">Boyut <span class="val" id="sizeVal"></span></span><input type="range" id="subSize" min="14" max="48" step="1" value="26" /></label>
             </div>
             <button class="btn ghost sm" id="addSubBtn">Bilgisayardan altyazı yükle</button>
             <input type="file" id="subFile" accept=".srt,.vtt,.ass,.ssa" hidden />
