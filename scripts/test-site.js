@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { mountProtected } from './protected-site.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.TEST_PORT || 8090);
@@ -22,7 +23,10 @@ const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8">
 
 app.get('/', (req, res) => res.send(page('Test Sitesi', `<ul>
   <li><a href="/watch/hls">HLS film (3 çözünürlük, 2 ses, 2 altyazı)</a></li>
-  <li><a href="/watch/mp4">MP4 film + harici SRT</a></li></ul>`)));
+  <li><a href="/watch/mp4">MP4 film + harici SRT</a></li>
+  <li><a href="/watch/protected">Korumalı site (iframe + bot tespiti + gizli playlist)</a></li></ul>`)));
+
+mountProtected(app, ROOT, PORT, page);
 
 app.get('/watch/hls', (req, res) => res.send(page('Örnek Film (HLS)', `
   <div class="p"><video id="v"></video><div class="big" id="b"><button class="vjs-big-play-button">▶ Oynat</button></div></div>

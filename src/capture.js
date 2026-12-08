@@ -1,14 +1,20 @@
 // Başsız tarayıcıyla sayfayı açar, videoyu başlatmayı dener ve ağ trafiğinden
 // video kaynaklarını (HLS/DASH/MP4) ve altyazı dosyalarını yakalar.
 import { EventEmitter } from 'node:events';
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { chromium } from 'playwright-core';
+import { stealthInit, REPORT_HOST } from './stealth.js';
+import { isMaster as isMasterText } from './playlist.js';
 import { parseMaster, parseMedia, isMaster, isPlaylistText } from './playlist.js';
 import { upstreamText, probeSize, sanitizeHeaders } from './upstream.js';
 import { guessLang } from './subtitles.js';
 
 const VIEW = { width: 1280, height: 720 };
-const UA =
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+let UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+let browserMode = 'headless'; // 'xvfb' | 'headful' | 'headless'
+// Bot tespitinin sayfayı kaçırdığı yaygın hedefler
+const ESCAPE_RE = /^(about:blank|chrome-error:)|\/\/(www\.)?(google|bing|yahoo|yandex|baidu|duckduckgo)\./i;
 
 const SEGMENT_RE = /\.(ts|m4s|m4a|m4v|aac|cmfv|cmfa|key)(\?|$)/i;
 const fmtDur = (s) => {
@@ -33,12 +39,62 @@ export function classify(url, ct = '') {
 
 let browserPromise = null;
 let browserName = '';
+let xvfb = null;
+
+function hasBin(name) {
+  try {
+    execFileSync('which', [name], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Görünmez sanal ekran: başsız (headless) değil, gerçek Chrome penceresi -> tespit edilmesi çok daha zor
+async function startXvfb() {
+  for (let d = 99; d < 120; d++) {
+    if (fs.existsSync(`/tmp/.X${d}-lock`)) continue;
+    const proc = spawn('Xvfb', [`:${d}`, '-screen', '0', '1920x1080x24', '-nolisten', 'tcp', '-ac'], { stdio: 'ignore' });
+    await new Promise((r) => setTimeout(r, 600));
+    if (proc.exitCode === null) {
+      proc.unref();
+      return { proc, display: `:${d}` };
+    }
+  }
+  throw new Error('Xvfb başlatılamadı');
+}
+
 async function getBrowser(notify) {
   if (browserPromise) {
     const b = await browserPromise.catch(() => null);
     if (b?.isConnected()) return b;
   }
-  const args = ['--autoplay-policy=no-user-gesture-required', '--disable-blink-features=AutomationControlled', '--mute-audio'];
+  const args = [
+    '--autoplay-policy=no-user-gesture-required',
+    '--disable-blink-features=AutomationControlled',
+    '--mute-audio',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-features=IsolateOrigins,site-per-process,Translate',
+    '--window-size=1296,860',
+  ];
+  const want = (process.env.CAPTURE_MODE || 'auto').toLowerCase();
+  let headless = true;
+  const env = { ...process.env };
+  if (process.env.HEADFUL || want === 'headful') {
+    headless = false;
+    browserMode = 'headful';
+  } else if ((want === 'auto' || want === 'xvfb') && hasBin('Xvfb')) {
+    try {
+      xvfb ||= await startXvfb();
+      env.DISPLAY = xvfb.display;
+      headless = false;
+      browserMode = 'xvfb';
+    } catch (e) {
+      notify?.('warn', 'Sanal ekran açılamadı', `${e.message}; başsız moda geçiliyor`);
+    }
+  }
+  if (headless) browserMode = 'headless';
   const attempts = [];
   if (process.env.CHROME_PATH) attempts.push({ name: process.env.CHROME_PATH, opts: { executablePath: process.env.CHROME_PATH } });
   attempts.push({ name: 'Google Chrome', opts: { channel: 'chrome' } });
@@ -47,9 +103,13 @@ async function getBrowser(notify) {
     let lastErr;
     for (const a of attempts) {
       try {
-        const b = await chromium.launch({ headless: process.env.HEADFUL ? false : true, args, ...a.opts });
+        const b = await chromium.launch({ headless, args, env, ignoreDefaultArgs: ['--enable-automation'], ...a.opts });
         browserName = a.name;
-        notify?.('info', 'Tarayıcı başlatıldı', `${a.name} ${b.version()}`);
+        const major = b.version().split('.')[0];
+        UA = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+        const modeTxt = { xvfb: 'sanal ekranda gerçek pencere (Xvfb)', headful: 'görünür pencere', headless: 'başsız mod' }[browserMode];
+        notify?.('info', 'Tarayıcı başlatıldı', `${a.name} ${b.version()} · ${modeTxt} · gizlilik yamaları aktif`);
+        b.on('disconnected', () => { browserPromise = null; });
         return b;
       } catch (e) {
         lastErr = e;
@@ -65,6 +125,8 @@ export async function closeBrowser() {
   const b = await browserPromise?.catch(() => null);
   await b?.close().catch(() => {});
   browserPromise = null;
+  try { xvfb?.proc.kill(); } catch {}
+  xvfb = null;
 }
 
 let candSeq = 0;
@@ -83,6 +145,10 @@ export class CaptureSession extends EventEmitter {
     this.autoTimer = null;
     this.clickRound = 0;
     this.pageTitle = '';
+    this.frames = [];
+    this.frameTitles = new Map();
+    this.guardCount = 0;
+    this.lastInputAt = 0;
   }
 
   info() {
@@ -92,7 +158,9 @@ export class CaptureSession extends EventEmitter {
       title: this.pageTitle,
       browser: browserName,
       selectedId: this.selectedId,
-      candidates: this.candidates.map(({ headers, ...c }) => c),
+      mode: browserMode,
+      frames: this.frames || [],
+      candidates: this.candidates.map(({ headers, inlineText, ...c }) => c),
       subtitles: this.subtitles.map(({ headers, text, ...s }) => s),
     };
   }
@@ -113,13 +181,20 @@ export class CaptureSession extends EventEmitter {
       return;
     }
     this.#setStatus('launching');
-    this.notify('info', 'Tarayıcı hazırlanıyor', 'Kaynak yakalama için başsız tarayıcı açılıyor');
+    this.notify('info', 'Tarayıcı hazırlanıyor', 'Kaynak yakalama için gizlilik yamalı Chrome açılıyor');
     const browser = await getBrowser(this.notify);
     if (this.closed) return;
-    this.context = await browser.newContext({ viewport: VIEW, userAgent: UA, locale: 'tr-TR', ignoreHTTPSErrors: true });
-    await this.context.addInitScript(() => {
-      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    const major = UA.match(/Chrome\/(\d+)/)[1];
+    this.context = await browser.newContext({
+      viewport: VIEW,
+      userAgent: UA,
+      locale: 'tr-TR',
+      timezoneId: 'Europe/Istanbul',
+      ignoreHTTPSErrors: true,
+      bypassCSP: true, // gizli playlist raporlarının CSP'ye takılmaması için
+      extraHTTPHeaders: browserMode === 'headless' ? { 'sec-ch-ua': `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not_A Brand";v="24"` } : {},
     });
+    await this.context.addInitScript(stealthInit);
     this.context.on('request', (req) => this.#onRequest(req));
     this.context.on('response', (res) => this.#onResponse(res));
     this.page = await this.context.newPage();
@@ -129,9 +204,9 @@ export class CaptureSession extends EventEmitter {
       this.notify('info', 'Açılır pencere kapatıldı', p.url().slice(0, 100));
       setTimeout(() => p.close().catch(() => {}), 300);
     });
-    this.page.on('framenavigated', (f) => {
-      if (f === this.page.mainFrame()) this.notify('debug', 'Sayfa yönlendi', f.url().slice(0, 140));
-    });
+    this.page.on('framenavigated', (f) => this.#onNavigated(f));
+    this.page.on('frameattached', () => setTimeout(() => this.#refreshFrames(), 800));
+    this.page.on('framedetached', () => this.#refreshFrames());
     this.#setStatus('loading');
     this.notify('info', 'Sayfa açılıyor', this.url);
     this.#startFrames();
@@ -139,6 +214,8 @@ export class CaptureSession extends EventEmitter {
       await this.page.goto(this.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
       this.pageTitle = await this.page.title().catch(() => '');
       this.notify('success', 'Sayfa yüklendi', this.pageTitle || this.url);
+      this.loaded = true;
+      this.lastGoodUrl = this.page.url();
     } catch (e) {
       this.notify('warn', 'Sayfa tam yüklenemedi', e.message.split('\n')[0]);
     }
@@ -169,81 +246,183 @@ export class CaptureSession extends EventEmitter {
     tick();
   }
 
+  // Oynat düğmesi seçicileri (iframe'ler dahil her çerçevede denenir)
+  static SELECTORS = [
+    '.vjs-big-play-button', '.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid',
+    '.ytp-large-play-button', '.fp-play', '.mejs__overlay-button', '.dplayer-mobile-play', '.art-control-play',
+    'button[aria-label*="play" i]', 'button[title*="play" i]', 'button[aria-label*="oynat" i]',
+    '[class*="play-button" i]', '[class*="playbutton" i]', '[class*="btn-play" i]', '[class*="play_button" i]',
+    '[id*="play" i]:not(video)', '.play', '.play-btn', '.icon-play',
+  ];
+
   async #autoPlayLoop() {
-    const SELECTORS = [
-      '.vjs-big-play-button', '.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid',
-      '.ytp-large-play-button', 'button[aria-label*="play" i]', 'button[title*="play" i]',
-      '[class*="play-button" i]', '[class*="playbutton" i]', '[class*="btn-play" i]', '.play', '#play',
-      'button[aria-label*="oynat" i]',
-    ];
-    while (!this.closed && !this.selectedId && this.clickRound < 12) {
+    while (!this.closed && !this.selectedId && this.clickRound < 15) {
       this.clickRound++;
       if (this.candidates.some((c) => c.strong)) break;
-      this.notify('debug', `Oynatma denemesi #${this.clickRound}`, `${this.page.frames().length} çerçeve taranıyor`);
-      for (const frame of this.page.frames()) {
+      const frames = this.page.frames();
+      this.notify('debug', `Oynatma denemesi #${this.clickRound}`, `${frames.length} çerçeve (iç içe iframe'ler dahil) taranıyor`);
+      await this.#refreshFrames();
+      let clicked = 0;
+      for (const frame of frames) {
+        if (frame.isDetached()) continue;
         try {
-          const found = await frame.evaluate((sels) => {
+          const found = await frame.evaluate(() => {
             const vids = [...document.querySelectorAll('video')];
             const tracks = [];
             const srcs = [];
             for (const v of vids) {
               v.muted = true;
               v.play?.().catch(() => {});
-              if (v.currentSrc && !v.currentSrc.startsWith('blob:')) srcs.push(v.currentSrc);
+              const s = v.currentSrc || v.src;
+              if (s && !s.startsWith('blob:')) srcs.push(s);
+              for (const so of v.querySelectorAll('source')) if (so.src && !so.src.startsWith('blob:')) srcs.push(so.src);
               for (const t of v.querySelectorAll('track')) tracks.push({ src: t.src, label: t.label, lang: t.srclang });
             }
-            let clicked = 0;
-            for (const s of sels) {
-              for (const el of document.querySelectorAll(s)) {
-                const r = el.getBoundingClientRect();
-                if (r.width > 10 && r.height > 10 && clicked < 2) {
-                  el.click();
-                  clicked++;
-                }
-              }
-            }
-            return { videos: vids.length, tracks, srcs, clicked };
-          }, SELECTORS);
-          for (const s of found.srcs) this.#consider(s, classify(s) || 'file', null, 'video.currentSrc');
-          for (const t of found.tracks) if (t.src) this.#addSubtitle(t.src, null, t.label, t.lang);
+            return { tracks, srcs };
+          });
+          for (const s of found.srcs) this.#consider(s, classify(s) || 'file', null, `<video> (${new URL(frame.url()).host})`);
+          for (const t of found.tracks) if (t.src) this.#addSubtitle(t.src, { referer: frame.url() }, t.label, t.lang);
         } catch {}
+        // Gerçek (isTrusted) fare tıklamaları: oynatıcılar sahte el.click()'i reddedebiliyor
+        if (clicked >= 2) continue;
+        for (const sel of CaptureSession.SELECTORS) {
+          if (clicked >= 2 || this.closed) break;
+          try {
+            const loc = frame.locator(sel).first();
+            if (!(await loc.isVisible({ timeout: 200 }))) continue;
+            const box = await loc.boundingBox();
+            if (!box || box.width < 12 || box.height < 12) continue;
+            try {
+              await loc.click({ timeout: 1200 });
+            } catch {
+              // Üstünü bir reklam katmanı örtüyorsa koordinata tıkla (katmanı kapatır)
+              await this.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+            }
+            clicked++;
+            this.notify('debug', 'Oynat düğmesine tıklandı', `${sel} @ ${new URL(frame.url()).host}`);
+          } catch {}
+        }
       }
-      // İlk turlarda sayfanın ortasına da tıkla (birçok oynatıcı tıklamayla başlar)
-      if (this.clickRound <= 3) {
+      // Oynatıcının ortasına gerçek tıklama (çoğu oynatıcı/katman buna tepki verir)
+      if (this.clickRound <= 5) {
         try {
           const box = await this.#largestPlayerBox();
           const x = box ? box.x + box.width / 2 : VIEW.width / 2;
           const y = box ? box.y + box.height / 2 : VIEW.height / 2;
-          await this.page.mouse.click(x, y);
+          await this.page.mouse.move(x - 30, y - 20);
+          await this.page.mouse.click(x, y, { delay: 60 });
         } catch {}
       }
-      await new Promise((r) => setTimeout(r, 3000));
+      await new Promise((r) => setTimeout(r, 2500));
     }
   }
 
   async #largestPlayerBox() {
     let best = null;
-    for (const sel of ['video', 'iframe']) {
-      for (const el of await this.page.$$(sel)) {
-        const b = await el.boundingBox().catch(() => null);
-        if (b && b.width * b.height > (best ? best.width * best.height : 40000)) best = b;
+    const area = (b) => (b ? b.width * b.height : 0);
+    for (const frame of this.page.frames()) {
+      for (const sel of ['video', 'iframe']) {
+        try {
+          for (const el of await frame.$$(sel)) {
+            const b = await el.boundingBox().catch(() => null);
+            // video'lar iframe'lere tercih edilir
+            const score = area(b) * (sel === 'video' ? 2 : 1);
+            if (b && b.width > 150 && b.height > 100 && score > (best?.score || 0)) best = { ...b, score };
+          }
+        } catch {}
       }
-      if (best) return best;
     }
     return best;
   }
 
+  async #refreshFrames() {
+    if (!this.page || this.closed) return;
+    const out = [];
+    for (const f of this.page.frames()) {
+      if (f === this.page.mainFrame() || f.isDetached()) continue;
+      const url = f.url();
+      if (!/^https?:/.test(url)) continue;
+      let depth = 0;
+      for (let p = f.parentFrame(); p && p !== this.page.mainFrame(); p = p.parentFrame()) depth++;
+      const title = await f.title().catch(() => '');
+      const el = await f.frameElement().catch(() => null);
+      const box = el ? await el.boundingBox().catch(() => null) : null;
+      out.push({ url, title, depth: depth + 1, w: Math.round(box?.width || 0), h: Math.round(box?.height || 0) });
+      const prev = this.frameTitles.get(url);
+      if (title && prev !== title) {
+        this.frameTitles.set(url, title);
+        this.notify(/bot|blocked|denied|reddedildi|engellendi|devtools/i.test(title) ? 'warn' : 'debug', 'Çerçeve', `${title} — ${url.slice(0, 120)}`);
+      }
+    }
+    const sig = JSON.stringify(out);
+    if (sig !== this.framesSig) {
+      this.framesSig = sig;
+      this.frames = out;
+      this.emit('update');
+    }
+  }
+
+  #onNavigated(f) {
+    if (!this.page || f !== this.page.mainFrame()) return;
+    const url = f.url();
+    this.notify('debug', 'Sayfa yönlendi', url.slice(0, 140));
+    const userAction = Date.now() - (this.lastInputAt || 0) < 5000;
+    if (this.loaded && !userAction && ESCAPE_RE.test(url) && this.lastGoodUrl && this.guardCount < 3) {
+      // Koruma betiği bizi sayfadan kaçırdı: geri dön
+      this.guardCount++;
+      this.notify('warn', 'Koruma yönlendirmesi engellendi', `${url.slice(0, 80)} → ${this.lastGoodUrl.slice(0, 80)} (${this.guardCount}/3)`);
+      setTimeout(() => this.page?.goto(this.lastGoodUrl, { waitUntil: 'domcontentloaded', referer: this.referer }).catch(() => {}), 200);
+      return;
+    }
+    if (this.loaded && /^https?:/.test(url)) this.lastGoodUrl = url;
+  }
+
+  #onReport(req) {
+    let data;
+    try {
+      data = JSON.parse(req.postData() || '{}');
+    } catch {
+      return;
+    }
+    if (data.type === 'mpd') return this.notify('warn', 'Gizli DASH playlist bulundu', 'Bu sürümde DASH desteklenmiyor');
+    if (data.type !== 'm3u8' || !data.text) return;
+    const key = `inline:${data.text.length}:${data.text.slice(0, 200)}`;
+    if (this.seen.has(key)) return;
+    this.seen.add(key);
+    const origin = (() => { try { return new URL(data.href).origin; } catch { return ''; } })();
+    this.notify('success', `Gizli playlist yakalandı (${data.via}: URL)`, `Ağda görünmeyen m3u8, ${data.text.length} bayt — çerçeve ${data.href.slice(0, 100)}`);
+    const headers = { referer: data.href, origin, 'user-agent': UA };
+    this.#addCandidate(data.href, 'hls', headers, `${data.via} URL`, data.text).then(() => this.#maybeAutoSelect(false));
+  }
+
   #onRequest(req) {
     const url = req.url();
+    if (url.includes(REPORT_HOST)) return this.#onReport(req);
     const kind = classify(url);
     if (!kind) return;
     this.#consider(url, kind, req, 'istek');
   }
 
-  #onResponse(res) {
+  async #onResponse(res) {
     const url = res.url();
+    if (url.includes(REPORT_HOST) || url.startsWith('blob:') || url.startsWith('data:')) return;
     const ct = res.headers()['content-type'] || '';
-    const kind = classify(url, ct);
+    let kind = classify(url, ct);
+    if (!kind && !this.seen.has(url)) {
+      // Uzantısız / yanlış içerik türüyle gelen playlist'leri gövdeden tanı
+      const rt = res.request().resourceType();
+      const len = Number(res.headers()['content-length'] || 0);
+      if ((rt === 'xhr' || rt === 'fetch' || rt === 'other') && res.status() === 200 && !/^(image|video|audio|font)\//i.test(ct) && (!len || len < 3e6)) {
+        try {
+          const body = await res.body();
+          const head = body.subarray(0, 64).toString('utf8').trimStart();
+          if (head.startsWith('#EXTM3U')) {
+            kind = 'hls';
+            this.notify('info', 'Kılık değiştirmiş playlist', `İçerik türü "${ct || '?'}" ama gövde m3u8${isMasterText(body.toString('utf8')) ? ' (master)' : ''}: ${url.slice(0, 120)}`);
+          } else if (/^WEBVTT/.test(head)) kind = 'sub';
+        } catch {}
+      }
+    }
     if (!kind || this.seen.has(url)) return;
     if (kind === 'file') {
       // Küçük dosyaları (segment/reklam) ele: toplam boyut 5 MB'tan büyük olmalı
@@ -297,7 +476,7 @@ export class CaptureSession extends EventEmitter {
     }
   }
 
-  async #addCandidate(url, kind, headers, via) {
+  async #addCandidate(url, kind, headers, via, inlineText = null) {
     const cand = {
       id: `c${++candSeq}`,
       kind,
@@ -305,6 +484,8 @@ export class CaptureSession extends EventEmitter {
       via,
       headers: sanitizeHeaders(headers),
       foundAt: Date.now(),
+      inline: !!inlineText,
+      inlineText,
       duration: 0,
       maxHeight: 0,
       variants: 0,
@@ -317,7 +498,7 @@ export class CaptureSession extends EventEmitter {
     };
     try {
       if (kind === 'hls') {
-        const { text, finalUrl } = await upstreamText(url, cand.headers);
+        const { text, finalUrl } = inlineText ? { text: inlineText, finalUrl: url } : await upstreamText(url, cand.headers);
         if (!isPlaylistText(text)) throw new Error('m3u8 değil');
         cand.url = finalUrl;
         if (isMaster(text)) {
@@ -403,7 +584,19 @@ export class CaptureSession extends EventEmitter {
 
   async input(ev) {
     if (!this.page || this.closed) return;
+    this.lastInputAt = Date.now();
     try {
+      if (ev.type === 'open-frame' && ev.url) {
+        // Gömülü oynatıcıyı ana sayfa olarak aç; Referer olarak üst sayfayı gönder
+        const referer = this.page.url();
+        this.referer = referer;
+        this.notify('info', 'Çerçeve doğrudan açılıyor', `${ev.url.slice(0, 120)} (Referer: ${referer.slice(0, 80)})`);
+        await this.page.goto(ev.url, { referer, waitUntil: 'domcontentloaded', timeout: 45000 });
+        this.lastGoodUrl = this.page.url();
+        this.clickRound = 0;
+        this.#autoPlayLoop();
+        return;
+      }
       if (ev.type === 'click') await this.page.mouse.click(ev.x * VIEW.width, ev.y * VIEW.height);
       else if (ev.type === 'scroll') await this.page.mouse.wheel(0, ev.dy || 300);
       else if (ev.type === 'key') await this.page.keyboard.press(ev.key);

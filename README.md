@@ -18,13 +18,26 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
 | `PORT` | 3000 | HTTP/WebSocket portu |
 | `CACHE_MB` | 400 | Oda başına sunucu tamponu |
 | `CHROME_PATH` | – | Belirli bir Chrome/Chromium yolu |
-| `HEADFUL` | – | `1` verilirse yakalama tarayıcısı görünür açılır |
+| `CAPTURE_MODE` | `auto` | `auto`: Xvfb varsa sanal ekranda gerçek Chrome penceresi, yoksa başsız · `xvfb` · `headless` · `headful` |
+| `HEADFUL` | – | `1` verilirse yakalama tarayıcısı ekranında görünür açılır |
 
 ## Özellikler
 
 - **Kaynak yakalama**: Playwright ile sayfa açılır, oynat düğmeleri/iframe'ler denenir, açılır reklam
   pencereleri kapatılır. `.m3u8`, `.mp4/.webm`, `.vtt/.srt/.ass` istekleri ve `<video>/<track>` öğeleri
   toplanır. İstek başlıkları (Referer, Cookie, User-Agent) saklanır ve proxy'de tekrar kullanılır.
+- **Korumaları aşma** (`src/stealth.js`): Gömülü oynatıcıların ("site içinde site") tipik engelleri
+  aşılır. Bunlar arasında `navigator.webdriver`, HeadlessChrome UA/Client Hints, CDP/devtools console
+  sızıntıları, `Function.toString` kontrolleri, eklenti/`window.chrome`/WebGL (SwiftShader) izleri,
+  pencere boyutu ve `window.close` var. Varsayılan olarak Chrome, Xvfb sanal ekranında gerçek pencere
+  olarak açılır. Oynat düğmelerine iç içe tüm iframe'lerde **gerçek (isTrusted)** fare tıklamasıyla
+  basılır, üstünü örten reklam katmanları önce kapatılır. Koruma betiği sayfayı about:blank/google'a
+  kaçırırsa geri dönülür.
+- **Gizli kaynaklar**: `blob:`/`data:` URL ile bellekte oluşturulan playlist'ler, uzantısız ya da yanlış
+  içerik türüyle gelen m3u8'ler (gövdeden tanınır) ve PNG/JPEG kılığına sokulmuş segmentler
+  (sahte başlık atılıp gerçek TS/fMP4 ayıklanır) yakalanır.
+- **Çerçeve listesi**: Sayfadaki iframe'ler başlık ve boyutlarıyla listelenir. "Doğrudan aç" ile oynatıcı
+  iframe'i üst sayfanın Referer'ıyla tek başına açılabilir.
 - **Aday puanlama**: Master playlist, uzun süre ve yüksek çözünürlük öne çıkar; kısa videolar
   (reklam) ve 5 MB altı dosyalar elenir. Oda kurucusu listeden elle de seçebilir.
 - **Uzaktan tarayıcı görünümü**: Yakalama sırasında başsız tarayıcının ekranı odada canlı görünür;
@@ -64,7 +77,9 @@ Proxy uçları: `/hls/:oda/master.m3u8`, `/hls/:oda/pl?u=`, `/hls/:oda/seg?u=`, 
 
 ```bash
 npm run testmedia      # ffmpeg ile 3 çözünürlük + 2 ses + 2 altyazılı HLS ve MP4 üretir
-npm run testsite       # http://localhost:8090 sahte film sitesi (Referer ister)
+npm run testsite       # http://localhost:8090 sahte film siteleri (Referer ister)
+                       #  /watch/protected: başka kökenden iframe, bot/devtools tespiti, isTrusted tıklama,
+                       #  blob playlist, uzantısız listeler, PNG kılığında segmentler
 node scripts/smoke-test.js http://localhost:8090/watch/hls   # uçtan uca test
 ```
 
@@ -72,6 +87,6 @@ node scripts/smoke-test.js http://localhost:8090/watch/hls   # uçtan uca test
 
 - DRM'li içerik (Widevine vb.) desteklenmez ve desteklenmeyecek. DASH (`.mpd`) henüz yok.
 - Süreli imzalı bağlantılar dolabilir. O zaman bağlantıyı yeniden yükle.
-- Bot korumalı siteler başsız tarayıcıyı engelleyebilir. Uzaktan görünümden elle müdahale gerekebilir.
+- CAPTCHA / Cloudflare Turnstile otomatik çözülmez. Uzaktan görünümden kurucu kendisi geçmeli.
 - Kimlik doğrulama yok. Proxy uçları oda koduna sahip herkese açık. Yerel ağ/deneme amaçlıdır.
 - Yalnızca izleme hakkın olan içerikler için kullan.

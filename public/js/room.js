@@ -239,7 +239,15 @@
     $('captureCard').classList.toggle('hidden', !c || (c.status === 'closed' && !!room.source));
     if (!c) return;
     $('capStatus').textContent = CAP_STATUS[c.status] || c.status;
-    $('capTitle').textContent = [c.title, c.browser].filter(Boolean).join(' · ');
+    const MODE = { xvfb: 'gerçek pencere (sanal ekran)', headful: 'görünür pencere', headless: 'başsız' };
+    $('capTitle').textContent = [c.title, c.browser, MODE[c.mode]].filter(Boolean).join(' · ');
+    $('capFrames').innerHTML = (c.frames || []).length
+      ? c.frames
+          .map((f) => `<div style="margin-bottom:6px;padding-left:${(f.depth - 1) * 12}px">${'↳'.repeat(f.depth)} <b>${esc(f.title || '(başlıksız)')}</b> <span class="badge">${f.w}×${f.h}</span>
+            ${isAdmin() && c.status !== 'closed' ? `<button data-frame="${esc(f.url)}" style="padding:2px 7px;font-size:11px" title="Bu iframe'i üst sayfanın Referer'ı ile tek başına aç">Doğrudan aç</button>` : ''}
+            <div class="url">${esc(f.url)}</div></div>`)
+          .join('')
+      : '—';
     $('capTools').querySelectorAll('button').forEach((b) => (b.disabled = !isAdmin() || c.status === 'closed'));
     if (c.status === 'closed') {
       $('shotPh').textContent = 'Tarayıcı kapalı';
@@ -261,6 +269,10 @@
     $('candBody').innerHTML = rows.join('') || '<tr><td colspan="4" class="muted">Henüz aday yok — oynatıcıyı başlatmayı deniyorum…</td></tr>';
     $('capSubs').innerHTML = c.subtitles.length ? c.subtitles.map((s) => `${esc(s.name)} <span class="badge">${esc(s.lang || '?')}</span> ${s.cues} satır`).join('<br>') : '—';
   }
+  $('capFrames').onclick = (e) => {
+    const url = e.target.dataset?.frame;
+    if (url) send({ type: 'capture-input', event: { type: 'open-frame', url } });
+  };
   $('candBody').onclick = (e) => {
     const id = e.target.dataset?.cand;
     if (id) send({ type: 'capture-select', id });

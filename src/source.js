@@ -3,6 +3,29 @@ import { parseMaster, parseMedia, isMaster, rewritePlaylist, resLabel } from './
 import { upstreamFetch, upstreamText, probeSize, sanitizeHeaders } from './upstream.js';
 import { mergeSegmentedVtt, anyToCues, toVtt, guessLang, LANG_NAMES } from './subtitles.js';
 
+// Segmentin başına eklenmiş sahte başlığı (PNG/JPEG/GIF vb.) atıp gerçek TS/fMP4 verisini bulur
+export function unwrapMedia(buf) {
+  const none = { buf, stripped: 0 };
+  if (buf.length < 1024) return none;
+  if (buf[0] === 0x47 && buf[188] === 0x47) return none;
+  const box = buf.toString('latin1', 4, 8);
+  if (['ftyp', 'styp', 'moof', 'sidx', 'moov', 'emsg', 'prft'].includes(box)) return none;
+  if (buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) return none; // ADTS ses
+  if (buf.toString('latin1', 0, 3) === 'ID3') return none;
+  const lim = Math.min(buf.length - 400, 1 << 16);
+  for (let o = 1; o < lim; o++) {
+    if (buf[o] === 0x47 && buf[o + 188] === 0x47 && buf[o + 376] === 0x47) return { buf: buf.subarray(o), stripped: o, kind: 'ts' };
+  }
+  for (let o = 1; o < lim; o++) {
+    const t = buf.toString('latin1', o + 4, o + 8);
+    if (t === 'ftyp' || t === 'styp' || t === 'moof') {
+      const size = buf.readUInt32BE(o);
+      if (size >= 8 && o + size <= buf.length) return { buf: buf.subarray(o), stripped: o, kind: 'mp4' };
+    }
+  }
+  return none;
+}
+
 const CHUNK = 2 * 1024 * 1024; // MP4 için parça boyutu
 const CONCURRENCY = 4;
 const MB = 1024 * 1024;
@@ -71,7 +94,10 @@ export class Source {
   async init() {
     const n = this.room.notify.bind(this.room);
     if (this.kind === 'hls') {
-      const { text, finalUrl } = await upstreamText(this.url, this.headers);
+      const { text, finalUrl } = this.candidate.inlineText
+        ? { text: this.candidate.inlineText, finalUrl: this.url }
+        : await upstreamText(this.url, this.headers);
+      if (this.candidate.inlineText) n('info', 'Gizli playlist kullanılıyor', 'Sayfanın bellekte oluşturduğu m3u8 sunucuya alındı; göreli yollar çerçeve adresine göre çözülüyor');
       this.url = finalUrl;
       this.masterRaw = text;
       if (isMaster(text)) {
@@ -183,6 +209,17 @@ export class Source {
       async () => {
         const r = await upstreamFetch(url, this.headers, { range: br });
         this.#rate(r.buf.length);
+        const encrypted = this.tracks.some((t) => t.list.encrypted);
+        if (encrypted || meta.t < 0) return { buf: r.buf, type: r.type };
+        const u = unwrapMedia(r.buf);
+        if (u.stripped) {
+          this.unwrapped = (this.unwrapped || 0) + 1;
+          if (this.unwrapped === 1) {
+            const magic = r.buf.subarray(0, 4).toString('latin1').replace(/[^\x20-\x7e]/g, '.');
+            this.room.notify('success', 'Kamufle segment çözüldü', `Segmentler "${r.type}" kılığında (başlık "${magic}", ${u.stripped} bayt) — gerçek ${u.kind.toUpperCase()} verisi ayıklandı`);
+          }
+          return { buf: u.buf, type: u.kind === 'ts' ? 'video/mp2t' : 'video/mp4' };
+        }
         return { buf: r.buf, type: r.type };
       },
       meta,
