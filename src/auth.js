@@ -26,6 +26,9 @@ function cookies(header = '') {
 
 export function isAuthed(req) {
   if (!authEnabled) return true;
+  // w2g eklentisi çerez yerine anahtarı başlıkta gönderir
+  const hk = req.headers['x-w2g-key'];
+  if (typeof hk === 'string' && hk && safeEq(hk, KEY)) return true;
   const c = cookies(req.headers.cookie)[COOKIE];
   return !!c && safeEq(c, TOKEN);
 }

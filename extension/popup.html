@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <span class="brand">w2g</span>
+    <span id="conn" class="conn">Bağlı değil</span>
+  </header>
+
+  <section id="setup" class="hidden">
+    <p>Odada <b>Video ekle → Kendi tarayıcınla gönder</b> bölümündeki <b>Eklenti bağlantısını kopyala</b> butonuna bas, buraya yapıştır.</p>
+    <form id="linkForm">
+      <input id="linkInput" placeholder="https://…/r/ODA?key=…&amp;ht=…" spellcheck="false" autocomplete="off" />
+      <button class="btn primary">Bağlan</button>
+    </form>
+    <p class="err" id="setupErr"></p>
+  </section>
+
+  <section id="main" class="hidden">
+    <div class="roomline"><span id="roomInfo"></span><button class="link" id="changeRoom">Odayı değiştir</button></div>
+    <p class="note" id="otherRoom"></p>
+    <div id="list"></div>
+    <p class="hint" id="empty">Bu sekmede henüz video görülmedi. Sayfada videoyu başlat (doğrulama çıkarsa kendin geç), sonra bu pencereyi yeniden aç.</p>
+    <button class="btn primary wide" id="sendBest" disabled>Odaya gönder</button>
+    <p class="hint">Sunucu gönderilenlerin içinden en uzun ve en yüksek çözünürlüklü olanı seçer. Belirli bir video istiyorsan yanındaki <b>Bunu gönder</b>'e bas.</p>
+    <p class="msg" id="msg"></p>
+  </section>
+  <script src="popup.js"></script>
+</body>
+</html>

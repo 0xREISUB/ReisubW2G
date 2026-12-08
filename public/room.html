@@ -130,6 +130,19 @@
       <button class="btn primary" id="loadBtn">Videoyu bul</button>
     </form>
     <p class="hint" id="adminHint"></p>
+    <details class="extbox" id="extBox">
+      <summary>Site doğrulama istiyor mu (Cloudflare vb.)? Kendi tarayıcınla gönder</summary>
+      <div class="extbody">
+        <p>Sunucudaki tarayıcı otomasyonla yönetildiği için bazı siteler onu içeri almaz. Bu durumda sayfayı kendi Chrome'unda açarsın, doğrulamayı kendin geçersin; w2g eklentisi oynayan videonun linkini odaya gönderir. Video yine sunucu üzerinden herkese dağıtılır.</p>
+        <ol>
+          <li><a href="/w2g-eklenti.zip" download>Eklentiyi indir</a>, zip'i bir klasöre çıkar.</li>
+          <li>Chrome'da <code>chrome://extensions</code> aç, sağ üstten <b>Geliştirici modu</b>nu aç, <b>Paketlenmemiş öğe yükle</b> ile klasörü seç.</li>
+          <li><button class="btn ghost sm" type="button" id="extLink">Eklenti bağlantısını kopyala</button> ve eklenti penceresine yapıştır (oda başına bir kez).</li>
+          <li>Film sayfasını aç, videoyu başlat, eklenti simgesine tıklayıp <b>Odaya gönder</b>'e bas.</li>
+        </ol>
+        <p class="hint">Eklenti bağlantısı oda kurucusu yetkisi taşır, kimseyle paylaşma. Cloudflare çerezlerin sunucuya gönderilmez.</p>
+      </div>
+    </details>
     <div class="capture hidden" id="captureCard">
       <div class="capmain">
         <div class="capbar">

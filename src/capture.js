@@ -134,6 +134,22 @@ export async function closeBrowser() {
 
 let candSeq = 0;
 
+// Eklentiden gelen başlıklar: Cloudflare doğrulama çerezleri kullanıcının tarayıcısına/IP'sine aittir, sunucuya taşınmaz.
+const CF_COOKIE = /^(cf_clearance|__cf_bm|cf_chl_[\w-]*|__cflb|_cfuvid)$/i;
+function cleanHeaders(h) {
+  const out = {};
+  if (!h || typeof h !== 'object') return out;
+  for (const [k, v] of Object.entries(h)) {
+    if (typeof v !== 'string' || v.length > 8000) continue;
+    const key = k.toLowerCase();
+    if (key === 'cookie') {
+      const kept = v.split(';').map((x) => x.trim()).filter((x) => x && !CF_COOKIE.test(x.split('=')[0]));
+      if (kept.length) out.cookie = kept.join('; ');
+    } else out[key] = v;
+  }
+  return out;
+}
+
 export class CaptureSession extends EventEmitter {
   constructor(url, notify) {
     super();
@@ -159,9 +175,9 @@ export class CaptureSession extends EventEmitter {
       url: this.url,
       status: this.status,
       title: this.pageTitle,
-      browser: browserName,
+      browser: this.remote ? 'Kendi tarayıcın' : browserName,
       selectedId: this.selectedId,
-      mode: browserMode,
+      mode: this.remote ? 'extension' : browserMode,
       frames: this.frames || [],
       candidates: this.candidates.map(({ headers, inlineText, ...c }) => c),
       subtitles: this.subtitles.map(({ headers, text, ...s }) => s),
@@ -171,6 +187,32 @@ export class CaptureSession extends EventEmitter {
   #setStatus(s) {
     this.status = s;
     this.emit('update');
+  }
+
+  // Kullanıcının kendi Chrome'undan (w2g eklentisi) gelen adaylar: sunucuda tarayıcı açılmaz.
+  // Doğrulamayı (Cloudflare vb.) kullanıcı kendi tarayıcısında kendisi geçer; buraya sadece medya linkleri gelir.
+  async ingest({ title, items = [], prefer } = {}) {
+    this.remote = true;
+    this.pageTitle = String(title || '').slice(0, 200);
+    this.#setStatus('analyzing');
+    const ok = (i) => i && typeof i.url === 'string' && /^https?:/i.test(i.url);
+    const subs = items.filter((i) => ok(i) && i.kind === 'sub').slice(0, 20);
+    const vids = items.filter((i) => (ok(i) || i?.inlineText) && (i.kind === 'hls' || i.kind === 'file')).slice(0, 15);
+    this.notify('info', 'Eklentiden kaynak geldi', `${vids.length} video, ${subs.length} altyazı · ${this.url.slice(0, 120)}`);
+    for (const s of subs) await this.#addSubtitle(s.url, cleanHeaders(s.headers), s.label, s.lang);
+    await Promise.all(vids.map((v) => this.#addCandidate(v.url, v.kind, cleanHeaders(v.headers), v.inlineText ? 'eklenti (gizli playlist)' : 'eklenti', typeof v.inlineText === 'string' ? v.inlineText.slice(0, 4e6) : null, v.url)));
+    if (this.closed) return;
+    const usable = this.candidates.filter((c) => !c.failed);
+    if (!usable.length) {
+      this.#setStatus('closed');
+      this.notify('error', 'Gelen linkler sunucudan açılamadı', 'Video sunucusu VDS\'ten gelen isteği reddetti olabilir (link IP\'ye ya da oturuma bağlı). Sayfayı yenileyip videoyu yeniden başlatarak tekrar gönder.');
+      return;
+    }
+    const pick = prefer && usable.find((c) => c.srcUrl === prefer || c.url === prefer);
+    if (pick) {
+      this.notify('success', 'Eklentide seçilen video kullanılıyor', pick.url.slice(0, 120));
+      this.select(pick.id, false);
+    } else this.#maybeAutoSelect(true);
   }
 
   async start() {
@@ -482,11 +524,12 @@ export class CaptureSession extends EventEmitter {
     }
   }
 
-  async #addCandidate(url, kind, headers, via, inlineText = null) {
+  async #addCandidate(url, kind, headers, via, inlineText = null, srcUrl = url) {
     const cand = {
       id: `c${++candSeq}`,
       kind,
       url,
+      srcUrl,
       via,
       headers: sanitizeHeaders(headers),
       foundAt: Date.now(),

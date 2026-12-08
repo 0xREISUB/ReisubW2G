@@ -33,7 +33,7 @@ export function mountProtected(app, ROOT, PORT, page) {
       page(
         'Korumalı Film Sitesi',
         `<div class="p" style="position:relative">
-          <iframe src="${EMBED}/embed/abc" width="960" height="540" frameborder="0" allow="autoplay; fullscreen" allowfullscreen></iframe>
+          <iframe src="${EMBED}/embed/abc${req.query.gercek ? '?gercek=1' : ''}" width="960" height="540" frameborder="0" allow="autoplay; fullscreen" allowfullscreen></iframe>
           <div id="ad" style="position:absolute;inset:0;background:rgba(200,0,80,.35);display:grid;place-items:center;font-size:28px;cursor:pointer">REKLAM — kapatmak için tıkla</div>
         </div>
         <script>document.getElementById('ad').onclick=function(){window.open('/ad','_blank');this.remove();}</script>`,
@@ -56,6 +56,9 @@ export function mountProtected(app, ROOT, PORT, page) {
           const fails = [];
           if (window.top === window.self) fails.push('çerçeve dışında açıldı');
           if (!document.referrer.startsWith('${PARENT}')) fails.push('referrer: ' + (document.referrer || 'yok'));
+          // ?gercek=1: eklenti testi — gerçek kullanıcı tarayıcısını temsil eder, otomasyon parmak izi kontrolleri atlanır
+          const realUser = ${req.query.gercek ? 'true' : 'false'};
+          if (!realUser) {
           if (navigator.webdriver) fails.push('webdriver');
           if (/Headless/i.test(navigator.userAgent)) fails.push('UA headless');
           if (navigator.userAgentData && navigator.userAgentData.brands.some((b) => /Headless/i.test(b.brand))) fails.push('UA-CH headless');
@@ -78,6 +81,7 @@ export function mountProtected(app, ROOT, PORT, page) {
           if (!/\\[native code\\]/.test(Function.prototype.toString.call(console.log))) fails.push('console yamalı');
           await new Promise((r) => setTimeout(r, 100));
           if (cdp) fails.push('devtools/CDP');
+          }
           if (fails.length) {
             document.body.innerHTML = '<h1 style="color:#f55">Bot tespit edildi</h1><p>' + fails.join(' · ') + '</p>';
             document.title = 'BOT: ' + fails.join(', ');

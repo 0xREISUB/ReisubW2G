@@ -257,11 +257,27 @@
       prompt('Davet bağlantısı (kopyala)', link);
     }
   };
+  $('extLink').onclick = async () => {
+    // Eklenti bu odaya kurucu yetkisiyle video ekleyebilsin: anahtar + kurucu jetonu
+    const u = new URL(`${location.origin}/r/${roomId}`);
+    try {
+      const { key } = await fetch('/api/invite').then((r) => r.json());
+      if (key) u.searchParams.set('key', key);
+    } catch {}
+    if (hostToken) u.searchParams.set('ht', hostToken);
+    try {
+      await navigator.clipboard.writeText(u.href);
+      localNotify('success', 'Eklenti bağlantısı kopyalandı', 'Eklenti penceresine yapıştır');
+    } catch {
+      prompt('Eklenti bağlantısı (kopyala)', u.href);
+    }
+  };
   function renderRole() {
     const admin = isAdmin();
     $('urlInput').disabled = !admin;
     $('loadBtn').disabled = !admin;
     $('pasteBtn').disabled = !admin;
+    $('extBox').classList.toggle('hidden', !admin);
     $('adminHint').textContent = admin
       ? 'Sayfayı arka planda açıp videoyu bulacağız. Reklam ya da oynat düğmesi gerekirse aşağıdaki görüntüye tıklayabilirsin.'
       : 'Video yalnızca oda kurucusu tarafından eklenebilir. Arama sürerken ilerlemeyi buradan izleyebilirsin.';
@@ -306,7 +322,8 @@
     const st = $('capStatus');
     st.textContent = CAP_STATUS[c.status] || c.status;
     st.className = `status ${c.status === 'selected' ? 'done' : c.status === 'closed' ? 'off' : ''}`;
-    const MODE = { xvfb: 'gerçek pencere, sanal ekran', headful: 'görünür pencere', headless: 'başsız' };
+    const MODE = { xvfb: 'gerçek pencere, sanal ekran', headful: 'görünür pencere', headless: 'başsız', extension: 'eklenti ile' };
+    $('captureCard').classList.toggle('remote', c.mode === 'extension');
     $('capTitle').textContent = [c.title || hostOf(c.url), c.browser && `${c.browser} (${MODE[c.mode] || ''})`].filter(Boolean).join(', ');
     const off = !isAdmin() || c.status === 'closed';
     $('capTools').querySelectorAll('button, input').forEach((b) => (b.disabled = off));

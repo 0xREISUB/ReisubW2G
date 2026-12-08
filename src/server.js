@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws';
 import { rooms, createRoom } from './room.js';
 import { closeBrowser } from './capture.js';
 import { mountAuth, isAuthed, authEnabled } from './auth.js';
+import { zipDir } from './zip.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -24,10 +25,26 @@ app.post('/api/rooms', (req, res) => {
   const room = createRoom();
   res.json({ roomId: room.id, hostToken: room.hostToken });
 });
+const canAddFromExt = (room, req) => !room.host() || req.get('x-w2g-host') === room.hostToken;
 app.get('/api/rooms/:id', (req, res) => {
   const room = rooms.get(req.params.id);
   if (!room) return res.status(404).json({ error: 'Oda bulunamadı' });
-  res.json({ id: room.id, members: room.members.size, hasSource: !!room.source });
+  res.json({ id: room.id, members: room.members.size, hasSource: !!room.source, title: room.source?.summary().title || '', canAdd: canAddFromExt(room, req) });
+});
+// w2g eklentisi: kullanıcının kendi tarayıcısında bulunan medya linkleri
+app.post('/api/rooms/:id/extension', (req, res) => {
+  const room = rooms.get(req.params.id);
+  if (!room) return res.status(404).json({ error: 'Oda bulunamadı (sunucu yeniden başlamış olabilir)' });
+  if (!canAddFromExt(room, req)) return res.status(403).json({ error: 'Video eklemeyi sadece oda kurucusu yapabilir: odadaki "Eklenti bağlantısı"nı kopyala' });
+  const { pageUrl, title, items, prefer } = req.body || {};
+  if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'Gönderilecek video yok' });
+  room.loadFromExtension({ pageUrl, title, items: items.slice(0, 40), prefer });
+  res.json({ ok: true });
+});
+let extZip = null;
+app.get('/w2g-eklenti.zip', (req, res) => {
+  extZip ||= zipDir(path.join(ROOT, 'extension'), 'w2g-eklenti/');
+  res.set('content-type', 'application/zip').set('content-disposition', 'attachment; filename="w2g-eklenti.zip"').end(extZip);
 });
 app.post('/api/rooms/:id/subtitle', async (req, res) => {
   const room = rooms.get(req.params.id);

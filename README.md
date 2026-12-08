@@ -57,12 +57,30 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
   tampon durumu, hatalar, üye olayları) baloncuk + bildirim geçmişi olarak gösterilir. Ayrıca istatistik
   paneli, üye listesi (çözünürlük, tampon, sapma, ping), sohbet ve masaüstü bildirimi seçeneği bulunur.
 
+## Kendi tarayıcınla gönderme (w2g eklentisi)
+
+Sunucudaki Chrome otomasyonla yönetildiği için Cloudflare Turnstile gibi doğrulamalar onu içeri almaz
+(kutuya uzaktan sen tıklasan da). Bu sitelerde `extension/` klasöründeki Chrome eklentisi kullanılır:
+
+1. Odada **Video ekle → Kendi tarayıcınla gönder → Eklentiyi indir** (`/w2g-eklenti.zip`).
+2. `chrome://extensions` → Geliştirici modu → Paketlenmemiş öğe yükle → çıkarılan klasör.
+3. **Eklenti bağlantısını kopyala** (anahtar + kurucu jetonu) ve eklenti penceresine yapıştır.
+4. Sayfayı kendi Chrome'unda aç, doğrulamayı kendin geç, videoyu başlat, eklentide **Odaya gönder**.
+
+Eklenti ağdaki m3u8/mp4/vtt isteklerini (başlıklarıyla), bellekte üretilen (blob) ve uzantısız
+playlistleri görür; `POST /api/rooms/:oda/extension` ile sunucuya yollar. Sunucu adayları her zamanki gibi
+analiz edip en iyisini seçer, video yine sunucu üzerinden dağıtılır. Cloudflare çerezleri
+(`cf_clearance`, `__cf_bm` …) sunucuya gönderilmez. Video sunucusu linki senin IP'ne bağladıysa sunucu
+açamaz; bu durumda bildirim gelir.
+
 ## Mimari
 
 ```
 src/server.js     Express + WebSocket, proxy uçları
 src/room.js       Oda durumu, senkron, hazır-bekleme, bildirim yayını
-src/capture.js    Playwright ile kaynak yakalama ve uzaktan görünüm
+src/capture.js    Playwright ile kaynak yakalama, uzaktan görünüm, eklentiden gelen adaylar
+src/auth.js       ACCESS_KEY şifresi, davet bağlantısı, eklenti başlığı (x-w2g-key)
+extension/        Chrome eklentisi (MV3): kendi tarayıcından medya linki gönderme
 src/source.js     HLS/MP4 proxy, önbellek, ön-yükleme, altyazı birleştirme
 src/cache.js      Bayt sınırlı, oynatma konumuna göre tahliye eden önbellek
 src/playlist.js   m3u8 ayrıştırma / yeniden yazma
@@ -80,6 +98,7 @@ npm run testmedia      # ffmpeg ile 3 çözünürlük + 2 ses + 2 altyazılı HL
 npm run testsite       # http://localhost:8090 sahte film siteleri (Referer ister)
                        #  /watch/protected: başka kökenden iframe, bot/devtools tespiti, isTrusted tıklama,
                        #  blob playlist, uzantısız listeler, PNG kılığında segmentler
+                       #  (?gercek=1: otomasyon parmak izi kontrolleri kapalı, eklenti testi için)
 node scripts/smoke-test.js http://localhost:8090/watch/hls   # uçtan uca test
 ```
 
@@ -87,6 +106,6 @@ node scripts/smoke-test.js http://localhost:8090/watch/hls   # uçtan uca test
 
 - DRM'li içerik (Widevine vb.) desteklenmez ve desteklenmeyecek. DASH (`.mpd`) henüz yok.
 - Süreli imzalı bağlantılar dolabilir. O zaman bağlantıyı yeniden yükle.
-- CAPTCHA / Cloudflare Turnstile otomatik çözülmez. Uzaktan görünümden kurucu kendisi geçmeli.
-- Kimlik doğrulama yok. Proxy uçları oda koduna sahip herkese açık. Yerel ağ/deneme amaçlıdır.
+- CAPTCHA / Cloudflare Turnstile otomatik çözülmez ve atlatılmaz. Bu siteler için w2g eklentisini kullan.
+- `ACCESS_KEY` ayarlı değilse kimlik doğrulama yok; sunucuya koyarken mutlaka ayarla.
 - Yalnızca izleme hakkın olan içerikler için kullan.

@@ -294,6 +294,12 @@ export class Room {
     }
     await this.capture?.close('yeni bağlantı');
     this.notify('info', 'Kaynak yakalama başladı', `${by?.name || ''} → ${url}`);
+    const cap = this.#newCapture(url);
+    this.broadcastCapture();
+    cap.start().catch((e) => this.notify('error', 'Yakalama başarısız', e.message.split('\n')[0]));
+  }
+
+  #newCapture(url) {
     const cap = new CaptureSession(url, (l, t, d) => this.notify(l, t, d));
     this.capture = cap;
     cap.on('update', () => this.broadcastCapture());
@@ -308,8 +314,17 @@ export class Room {
         } catch {}
       }
     });
+    return cap;
+  }
+
+  // w2g eklentisi: kullanıcı sayfayı kendi Chrome'unda açtı, bulunan medya linkleri buraya geldi
+  async loadFromExtension(payload) {
+    await this.capture?.close('eklentiden yeni kaynak');
+    let page = String(payload.pageUrl || '');
+    try { new URL(page); } catch { page = 'eklenti'; }
+    const cap = this.#newCapture(page);
     this.broadcastCapture();
-    cap.start().catch((e) => this.notify('error', 'Yakalama başarısız', e.message.split('\n')[0]));
+    cap.ingest(payload).catch((e) => this.notify('error', 'Eklenti kaynağı işlenemedi', e.message.split('\n')[0]));
   }
 
   async useCandidate(c, auto) {
