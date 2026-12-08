@@ -503,10 +503,9 @@
     renderQuality();
   }
   function updateQualityLabel() { renderQuality(); }
-  // Kalite seçimi: döner çark. Ortadaki satır seçilidir; çevirme bitince uygulanır.
-  const ITEM_H = 38;
+  // Kalite seçimi: döner çark. Çevirmek yalnızca göz gezdirir; uygulamak için satıra tıklanır (ya da Enter).
+  let ITEM_H = 38;
   let wheelOpts = [];
-  let wheelTimer = null;
   const wheel = $('qWheel');
   const qCurrentVal = () => (!hls || prefs.quality === 'auto' || !hls.levels.some((l) => l.height === Number(prefs.quality)) ? 'auto' : prefs.quality);
   function renderQuality() {
@@ -519,6 +518,8 @@
     $('qBadge').classList.toggle('hidden', !tag);
     const autoDesc = $('qList').querySelector('[data-q="auto"] .qdesc');
     if (autoDesc) autoDesc.textContent = cur ? `şu an ${cur.height}p` : '';
+    const val = qCurrentVal();
+    $('qList').querySelectorAll('.witem').forEach((el) => el.classList.toggle('cur', el.dataset.q === val));
   }
   function buildWheel() {
     if (!hls) {
@@ -528,49 +529,94 @@
       const levels = hls.levels.map((l) => l).sort((x, y) => y.height - x.height || y.bitrate - x.bitrate).filter((l, i, arr) => arr.findIndex((z) => z.height === l.height) === i);
       wheelOpts = [{ val: 'auto', name: 'Otomatik', tag: '', desc: cur ? `şu an ${cur.height}p` : '' }, ...levels.map((l) => ({ val: String(l.height), name: `${l.height}p`, tag: qTag(l.height), desc: l.bitrate ? `${(l.bitrate / 1e6).toFixed(1)} Mbit/s` : '' }))];
     }
-    // Oynatıcıya sığacak kadar satır göster (3 ya da 5)
-    const room4 = $('player').classList.contains('fs') || innerWidth <= 600 ? 999 : $('player').clientHeight - 200;
-    const rows = wheelOpts.length >= 4 && room4 >= 5 * ITEM_H ? 5 : 3;
-    $('qWheelWrap').style.setProperty('--rows', rows);
+    // Her zaman 5 satır: ortadaki belirgin, yanındakiler soluk, uçtakiler çok soluk.
+    // Oynatıcı kısaysa satırlar biraz incelir.
+    const space = $('player').classList.contains('fs') || innerWidth <= 600 ? 999 : $('player').clientHeight - 150;
+    ITEM_H = space >= 5 * 38 ? 38 : 30;
+    $('qWheelWrap').style.setProperty('--ih', ITEM_H + 'px');
+    const val = qCurrentVal();
     $('qList').innerHTML = wheelOpts
-      .map((o, i) => `<div class="witem" role="option" data-i="${i}" data-q="${o.val}"><span class="qname">${o.name}${o.tag ? ` <span class="qtag">${o.tag}</span>` : ''}</span><span class="qdesc">${o.desc}</span></div>`)
+      .map((o, i) => `<div class="witem${o.val === val ? ' cur' : ''}" role="option" data-i="${i}" data-q="${o.val}"><span class="qname">${o.name}${o.tag ? ` <span class="qtag">${o.tag}</span>` : ''}</span><span class="qdesc">${o.desc}</span></div>`)
       .join('');
   }
   function paintWheel() {
     const c = wheel.scrollTop / ITEM_H;
     const mid = Math.round(c);
     $('qList').querySelectorAll('.witem').forEach((el, i) => {
-      const d = i - c;
-      el.style.transform = `rotateX(${(-d * 22).toFixed(1)}deg)`;
-      el.style.opacity = String(Math.max(0.12, 1 - Math.abs(d) * 0.32));
+      const d = Math.abs(i - c);
+      el.style.transform = `rotateX(${(-(i - c) * 17).toFixed(1)}deg)`;
+      // 0 → 1, 1 → .6, 2 → .3, ötesi kaybolur
+      el.style.opacity = String(Math.max(0, d <= 1 ? 1 - d * 0.4 : d <= 2 ? 0.6 - (d - 1) * 0.3 : 0.3 - (d - 2) * 0.3).toFixed(3));
       el.classList.toggle('on', i === mid);
-      el.setAttribute('aria-selected', String(i === mid));
+      el.setAttribute('aria-selected', String(el.classList.contains('cur')));
     });
   }
+  const wheelIndex = () => Math.max(0, Math.min(wheelOpts.length - 1, Math.round(wheel.scrollTop / ITEM_H)));
   const scrollWheelTo = (i, smooth) => wheel.scrollTo({ top: Math.max(0, Math.min(wheelOpts.length - 1, i)) * ITEM_H, behavior: smooth ? 'smooth' : 'auto' });
-  function commitWheel() {
-    const o = wheelOpts[Math.round(wheel.scrollTop / ITEM_H)];
-    if (!o || !hls || o.val === qCurrentVal()) return;
+  function chooseQuality(i) {
+    const o = wheelOpts[i];
+    if (!o) return;
+    scrollWheelTo(i, true);
+    if (!hls || o.val === qCurrentVal()) return;
     prefs.quality = o.val;
     savePrefs();
     applyQualityPref();
+    paintWheel();
     localNotify('info', 'Görüntü kalitesi kaydedildi', o.val === 'auto' ? 'Bağlantına göre otomatik' : `${o.val}p, yalnızca senin için`);
   }
   wheel.addEventListener('scroll', () => {
     requestAnimationFrame(paintWheel);
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(commitWheel, 260);
     wake();
   });
-  $('qList').addEventListener('click', (e) => {
-    const it = e.target.closest('.witem');
-    if (it) scrollWheelTo(Number(it.dataset.i), true);
+  // Fareyle tutup çevirme. Dokunmatikte tarayıcının kendi kaydırması kullanılır.
+  let wDrag = null;
+  let wDragged = false;
+  wheel.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    wDragged = false;
+    wDrag = { y: e.clientY, top: wheel.scrollTop, lastY: e.clientY, lastT: e.timeStamp, v: 0 };
+  });
+  wheel.addEventListener('pointermove', (e) => {
+    if (!wDrag) return;
+    const dy = e.clientY - wDrag.y;
+    if (!wDragged && Math.abs(dy) < 4) return;
+    if (!wDragged) {
+      wDragged = true;
+      wheel.setPointerCapture(e.pointerId);
+      wheel.classList.add('grab');
+    }
+    const dt = Math.max(1, e.timeStamp - wDrag.lastT);
+    wDrag.v = 0.7 * wDrag.v + 0.3 * ((e.clientY - wDrag.lastY) / dt);
+    wDrag.lastY = e.clientY;
+    wDrag.lastT = e.timeStamp;
+    wheel.scrollTop = wDrag.top - dy;
+  });
+  const endWheelDrag = () => {
+    if (!wDrag) return;
+    const v = wDrag.v;
+    wDrag = null;
+    if (!wDragged) return;
+    wheel.classList.remove('grab');
+    // Bırakınca hıza göre biraz daha döner, sonra en yakın satıra oturur
+    const fling = Math.max(-2 * ITEM_H, Math.min(2 * ITEM_H, v * 120));
+    scrollWheelTo(Math.round((wheel.scrollTop - fling) / ITEM_H), true);
+  };
+  wheel.addEventListener('pointerup', endWheelDrag);
+  wheel.addEventListener('pointercancel', endWheelDrag);
+  wheel.addEventListener('click', (e) => {
+    if (wDragged) { wDragged = false; return; }
+    // Satırlar eğik durduğu için aralarına düşen tıklamalar da sayılsın: hangi satır yüksekliğine tıklandıysa o
+    const r = wheel.getBoundingClientRect();
+    const slot = Math.floor((e.clientY - r.top) / ITEM_H) - 2;
+    const i = Math.round(wheel.scrollTop / ITEM_H) + slot;
+    if (i >= 0 && i < wheelOpts.length) chooseQuality(i);
   });
   wheel.addEventListener('keydown', (e) => {
-    const i = Math.round(wheel.scrollTop / ITEM_H);
+    const i = wheelIndex();
     if (e.key === 'ArrowUp') { e.preventDefault(); scrollWheelTo(i - 1, true); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); scrollWheelTo(i + 1, true); }
-    else if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); qOpen(false); $('qBtn').focus(); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chooseQuality(i); }
+    else if (e.key === 'Escape') { e.preventDefault(); qOpen(false); $('qBtn').focus(); }
   });
   const qOpen = (on) => {
     $('qMenu').classList.toggle('hidden', !on);
