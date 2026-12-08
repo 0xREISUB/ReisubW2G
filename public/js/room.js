@@ -244,11 +244,17 @@
   // ------------------------------------------------------------------ üst çubuk / rol
   $('roomCode').textContent = roomId;
   $('copyLink').onclick = async () => {
+    // Sunucu şifreliyse davet bağlantısı anahtarı da taşır; gelen kişi doğrudan girer
+    let link = `${location.origin}/r/${roomId}`;
     try {
-      await navigator.clipboard.writeText(location.href);
-      localNotify('success', 'Davet bağlantısı kopyalandı', location.href);
+      const { key } = await fetch('/api/invite').then((r) => r.json());
+      if (key) link += `?key=${encodeURIComponent(key)}`;
+    } catch {}
+    try {
+      await navigator.clipboard.writeText(link);
+      localNotify('success', 'Davet bağlantısı kopyalandı', 'Bağlantıyı alan herkes şifresiz odaya girebilir');
     } catch {
-      prompt('Davet bağlantısı', location.href);
+      prompt('Davet bağlantısı (kopyala)', link);
     }
   };
   function renderRole() {

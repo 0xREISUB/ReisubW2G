@@ -5,12 +5,15 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { rooms, createRoom } from './room.js';
 import { closeBrowser } from './capture.js';
+import { mountAuth, isAuthed, authEnabled } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PORT = Number(process.env.PORT || 3000);
 
 const app = express();
+app.set('trust proxy', 'loopback, uniquelocal'); // Nginx Proxy Manager arkasında gerçek IP
+mountAuth(app);
 app.use(express.json({ limit: '5mb' }));
 app.use(express.static(path.join(ROOT, 'public')));
 app.use('/fonts/bricolage', express.static(path.join(ROOT, 'node_modules/@fontsource-variable/bricolage-grotesque')));
@@ -86,7 +89,7 @@ app.get('/subs/:id/:sub', withSource(async (room, src, req, res) => {
 
 // ---- WebSocket ----
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ server, path: '/ws', verifyClient: (info) => isAuthed(info.req) });
 
 wss.on('connection', (ws) => {
   let room = null;
@@ -170,7 +173,8 @@ setInterval(() => {
   }
 }, 60000);
 
-server.listen(PORT, () => console.log(`w2g çalışıyor: http://localhost:${PORT}`));
+const HOST = process.env.HOST || '0.0.0.0';
+server.listen(PORT, HOST, () => console.log(`w2g çalışıyor: http://${HOST}:${PORT}${authEnabled ? ' (şifre korumalı)' : ''}`));
 
 const shutdown = async () => {
   await closeBrowser();
