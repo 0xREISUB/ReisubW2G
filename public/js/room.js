@@ -457,6 +457,13 @@
         abrEwmaDefaultEstimate: 5e6,
       });
       hls.on(Hls.Events.MANIFEST_PARSED, (e, d) => {
+        // Sunucuda küçültülen kaliteler yalnızca elle seçilince kullanılır; otomatik mod orijinalde kalır
+        const orig = hls.levels.filter((l) => !isTxLevel(l));
+        if (orig.length < hls.levels.length) {
+          hls.config.minAutoBitrate = Math.min(...orig.map((l) => l.maxBitrate || l.bitrate));
+          const first = hls.levels.indexOf(orig.sort((a, b) => b.height - a.height)[0]);
+          if (first >= 0) hls.startLevel = first;
+        }
         buildQualityMenu();
         localNotify('info', 'Oynatıcı hazır', `${d.levels.length} çözünürlük: ${d.levels.map((l) => l.height + 'p').join(', ')}`);
         applyQualityPref();
@@ -494,6 +501,7 @@
   }
 
   // Çözünürlük: kişiye özel, özel menü
+  const isTxLevel = (l) => /\/tx\.m3u8/.test(l.uri || (Array.isArray(l.url) ? l.url[0] : l.url) || '');
   const qTag = (h) => (h >= 2160 ? '4K' : h >= 1440 ? '2K' : h >= 720 ? 'HD' : '');
   function buildQualityMenu() { renderQuality(); }
   function applyQualityPref() {
@@ -503,11 +511,116 @@
     renderQuality();
   }
   function updateQualityLabel() { renderQuality(); }
-  // Kalite seçimi: döner çark. Çevirmek yalnızca göz gezdirir; uygulamak için satıra tıklanır (ya da Enter).
-  let ITEM_H = 38;
-  let wheelOpts = [];
-  const wheel = $('qWheel');
+  // Döner çark: çevirmek yalnızca göz gezdirir; uygulamak için satıra tıklanır (ya da Enter).
+  // Hep 5 satır: ortadaki belirgin, yanındakiler soluk, uçtakiler çok soluk. Fareyle tutup çevrilebilir.
+  function makeWheel(wrap, { onChoose, onEscape }) {
+    const wheel = wrap.querySelector('.wheel');
+    const track = wrap.querySelector('.wheeltrack');
+    let opts = [];
+    let ih = 38;
+    let drag = null;
+    let dragged = false;
+    const clampI = (i) => Math.max(0, Math.min(opts.length - 1, i));
+    const index = () => clampI(Math.round(wheel.scrollTop / ih));
+    const scrollTo = (i, smooth) => wheel.scrollTo({ top: clampI(i) * ih, behavior: smooth ? 'smooth' : 'auto' });
+    function paint() {
+      const c = wheel.scrollTop / ih;
+      const mid = Math.round(c);
+      track.querySelectorAll('.witem').forEach((el, i) => {
+        const d = Math.abs(i - c);
+        el.style.transform = `rotateX(${(-(i - c) * 17).toFixed(1)}deg)`;
+        // 0 → 1, 1 → .6, 2 → .3, ötesi kaybolur
+        el.style.opacity = String(Math.max(0, d <= 1 ? 1 - d * 0.4 : d <= 2 ? 0.6 - (d - 1) * 0.3 : 0.3 - (d - 2) * 0.3).toFixed(3));
+        el.classList.toggle('on', i === mid);
+        el.setAttribute('aria-selected', String(el.classList.contains('cur')));
+      });
+    }
+    function setCur(val) {
+      track.querySelectorAll('.witem').forEach((el) => el.classList.toggle('cur', el.dataset.q === String(val)));
+    }
+    // Oynatıcı kısaysa satırlar biraz incelir
+    function render(list, curVal) {
+      opts = list;
+      const space = $('player').classList.contains('fs') || innerWidth <= 600 ? 999 : $('player').clientHeight - 150;
+      ih = space >= 5 * 38 ? 38 : 30;
+      wrap.style.setProperty('--ih', ih + 'px');
+      track.innerHTML = list
+        .map((o, i) => `<div class="witem${String(o.val) === String(curVal) ? ' cur' : ''}" role="option" data-i="${i}" data-q="${esc(String(o.val))}"><span class="qname">${esc(o.name)}${o.tag ? ` <span class="qtag">${o.tag}</span>` : ''}</span><span class="qdesc">${esc(o.desc || '')}</span></div>`)
+        .join('');
+      scrollTo(Math.max(0, list.findIndex((o) => String(o.val) === String(curVal))), false);
+      paint();
+      wheel.focus({ preventScroll: true });
+    }
+    function choose(i) {
+      const o = opts[i];
+      if (!o) return;
+      scrollTo(i, true);
+      onChoose(o, i);
+      paint();
+    }
+    wheel.addEventListener('scroll', () => { requestAnimationFrame(paint); wake(); });
+    wheel.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return; // dokunmatikte tarayıcının kendi kaydırması
+      dragged = false;
+      drag = { y: e.clientY, top: wheel.scrollTop, lastY: e.clientY, lastT: e.timeStamp, v: 0 };
+    });
+    wheel.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dy = e.clientY - drag.y;
+      if (!dragged && Math.abs(dy) < 4) return;
+      if (!dragged) {
+        dragged = true;
+        wheel.setPointerCapture(e.pointerId);
+        wheel.classList.add('grab');
+      }
+      const dt = Math.max(1, e.timeStamp - drag.lastT);
+      drag.v = 0.7 * drag.v + 0.3 * ((e.clientY - drag.lastY) / dt);
+      drag.lastY = e.clientY;
+      drag.lastT = e.timeStamp;
+      wheel.scrollTop = drag.top - dy;
+    });
+    const endDrag = () => {
+      if (!drag) return;
+      const v = drag.v;
+      drag = null;
+      if (!dragged) return;
+      wheel.classList.remove('grab');
+      // Bırakınca hıza göre en fazla iki satır daha döner, sonra en yakın satıra oturur
+      const fling = Math.max(-2 * ih, Math.min(2 * ih, v * 120));
+      scrollTo(Math.round((wheel.scrollTop - fling) / ih), true);
+    };
+    wheel.addEventListener('pointerup', endDrag);
+    wheel.addEventListener('pointercancel', endDrag);
+    wheel.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (dragged) { dragged = false; return; }
+      // Satırlar eğik durduğu için aralarına düşen tıklamalar da sayılsın: hangi satır yüksekliğine tıklandıysa o
+      const r = wheel.getBoundingClientRect();
+      const i = Math.round(wheel.scrollTop / ih) + Math.floor((e.clientY - r.top) / ih) - 2;
+      if (i >= 0 && i < opts.length) choose(i);
+    });
+    wheel.addEventListener('keydown', (e) => {
+      const i = index();
+      if (e.key === 'ArrowUp') { e.preventDefault(); scrollTo(i - 1, true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); scrollTo(i + 1, true); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(i); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onEscape(); }
+    });
+    return { render, setCur, paint };
+  }
+
+  // Kalite seçimi
   const qCurrentVal = () => (!hls || prefs.quality === 'auto' || !hls.levels.some((l) => l.height === Number(prefs.quality)) ? 'auto' : prefs.quality);
+  const qWheel = makeWheel($('qWheelWrap'), {
+    onChoose: (o) => {
+      if (!hls || o.val === qCurrentVal()) return;
+      prefs.quality = o.val;
+      savePrefs();
+      applyQualityPref();
+      localNotify('info', 'Görüntü kalitesi kaydedildi', o.val === 'auto' ? 'Bağlantına göre otomatik' : `${o.val}p, yalnızca senin için`);
+    },
+    onEscape: () => { qOpen(false); $('qBtn').focus(); },
+  });
   function renderQuality() {
     const cur = hls?.levels[hls.currentLevel];
     const auto = qCurrentVal() === 'auto';
@@ -518,116 +631,21 @@
     $('qBadge').classList.toggle('hidden', !tag);
     const autoDesc = $('qList').querySelector('[data-q="auto"] .qdesc');
     if (autoDesc) autoDesc.textContent = cur ? `şu an ${cur.height}p` : '';
-    const val = qCurrentVal();
-    $('qList').querySelectorAll('.witem').forEach((el) => el.classList.toggle('cur', el.dataset.q === val));
+    qWheel.setCur(qCurrentVal());
   }
-  function buildWheel() {
-    if (!hls) {
-      wheelOpts = [{ val: 'auto', name: room.source?.kind === 'file' ? 'Orijinal dosya' : 'Tarayıcının seçtiği', tag: '', desc: 'tek kalite' }];
-    } else {
-      const cur = hls.levels[hls.currentLevel];
-      const levels = hls.levels.map((l) => l).sort((x, y) => y.height - x.height || y.bitrate - x.bitrate).filter((l, i, arr) => arr.findIndex((z) => z.height === l.height) === i);
-      wheelOpts = [{ val: 'auto', name: 'Otomatik', tag: '', desc: cur ? `şu an ${cur.height}p` : '' }, ...levels.map((l) => ({ val: String(l.height), name: `${l.height}p`, tag: qTag(l.height), desc: l.bitrate ? `${(l.bitrate / 1e6).toFixed(1)} Mbit/s` : '' }))];
-    }
-    // Her zaman 5 satır: ortadaki belirgin, yanındakiler soluk, uçtakiler çok soluk.
-    // Oynatıcı kısaysa satırlar biraz incelir.
-    const space = $('player').classList.contains('fs') || innerWidth <= 600 ? 999 : $('player').clientHeight - 150;
-    ITEM_H = space >= 5 * 38 ? 38 : 30;
-    $('qWheelWrap').style.setProperty('--ih', ITEM_H + 'px');
-    const val = qCurrentVal();
-    $('qList').innerHTML = wheelOpts
-      .map((o, i) => `<div class="witem${o.val === val ? ' cur' : ''}" role="option" data-i="${i}" data-q="${o.val}"><span class="qname">${o.name}${o.tag ? ` <span class="qtag">${o.tag}</span>` : ''}</span><span class="qdesc">${o.desc}</span></div>`)
-      .join('');
+  function qualityOptions() {
+    if (!hls) return [{ val: 'auto', name: room.source?.kind === 'file' ? 'Orijinal dosya' : 'Tarayıcının seçtiği', desc: 'tek kalite' }];
+    const cur = hls.levels[hls.currentLevel];
+    const levels = hls.levels.map((l) => l).sort((x, y) => y.height - x.height || isTxLevel(x) - isTxLevel(y) || y.bitrate - x.bitrate).filter((l, i, arr) => arr.findIndex((z) => z.height === l.height) === i);
+    const mbit = (l) => (l.bitrate ? `${(l.bitrate / 1e6).toFixed(1)} Mbit/s` : '');
+    return [{ val: 'auto', name: 'Otomatik', desc: cur ? `şu an ${cur.height}p` : '' }, ...levels.map((l) => ({ val: String(l.height), name: `${l.height}p`, tag: qTag(l.height), desc: isTxLevel(l) ? `küçültülür · ${mbit(l)}` : mbit(l) }))];
   }
-  function paintWheel() {
-    const c = wheel.scrollTop / ITEM_H;
-    const mid = Math.round(c);
-    $('qList').querySelectorAll('.witem').forEach((el, i) => {
-      const d = Math.abs(i - c);
-      el.style.transform = `rotateX(${(-(i - c) * 17).toFixed(1)}deg)`;
-      // 0 → 1, 1 → .6, 2 → .3, ötesi kaybolur
-      el.style.opacity = String(Math.max(0, d <= 1 ? 1 - d * 0.4 : d <= 2 ? 0.6 - (d - 1) * 0.3 : 0.3 - (d - 2) * 0.3).toFixed(3));
-      el.classList.toggle('on', i === mid);
-      el.setAttribute('aria-selected', String(el.classList.contains('cur')));
-    });
-  }
-  const wheelIndex = () => Math.max(0, Math.min(wheelOpts.length - 1, Math.round(wheel.scrollTop / ITEM_H)));
-  const scrollWheelTo = (i, smooth) => wheel.scrollTo({ top: Math.max(0, Math.min(wheelOpts.length - 1, i)) * ITEM_H, behavior: smooth ? 'smooth' : 'auto' });
-  function chooseQuality(i) {
-    const o = wheelOpts[i];
-    if (!o) return;
-    scrollWheelTo(i, true);
-    if (!hls || o.val === qCurrentVal()) return;
-    prefs.quality = o.val;
-    savePrefs();
-    applyQualityPref();
-    paintWheel();
-    localNotify('info', 'Görüntü kalitesi kaydedildi', o.val === 'auto' ? 'Bağlantına göre otomatik' : `${o.val}p, yalnızca senin için`);
-  }
-  wheel.addEventListener('scroll', () => {
-    requestAnimationFrame(paintWheel);
-    wake();
-  });
-  // Fareyle tutup çevirme. Dokunmatikte tarayıcının kendi kaydırması kullanılır.
-  let wDrag = null;
-  let wDragged = false;
-  wheel.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0) return;
-    wDragged = false;
-    wDrag = { y: e.clientY, top: wheel.scrollTop, lastY: e.clientY, lastT: e.timeStamp, v: 0 };
-  });
-  wheel.addEventListener('pointermove', (e) => {
-    if (!wDrag) return;
-    const dy = e.clientY - wDrag.y;
-    if (!wDragged && Math.abs(dy) < 4) return;
-    if (!wDragged) {
-      wDragged = true;
-      wheel.setPointerCapture(e.pointerId);
-      wheel.classList.add('grab');
-    }
-    const dt = Math.max(1, e.timeStamp - wDrag.lastT);
-    wDrag.v = 0.7 * wDrag.v + 0.3 * ((e.clientY - wDrag.lastY) / dt);
-    wDrag.lastY = e.clientY;
-    wDrag.lastT = e.timeStamp;
-    wheel.scrollTop = wDrag.top - dy;
-  });
-  const endWheelDrag = () => {
-    if (!wDrag) return;
-    const v = wDrag.v;
-    wDrag = null;
-    if (!wDragged) return;
-    wheel.classList.remove('grab');
-    // Bırakınca hıza göre biraz daha döner, sonra en yakın satıra oturur
-    const fling = Math.max(-2 * ITEM_H, Math.min(2 * ITEM_H, v * 120));
-    scrollWheelTo(Math.round((wheel.scrollTop - fling) / ITEM_H), true);
-  };
-  wheel.addEventListener('pointerup', endWheelDrag);
-  wheel.addEventListener('pointercancel', endWheelDrag);
-  wheel.addEventListener('click', (e) => {
-    if (wDragged) { wDragged = false; return; }
-    // Satırlar eğik durduğu için aralarına düşen tıklamalar da sayılsın: hangi satır yüksekliğine tıklandıysa o
-    const r = wheel.getBoundingClientRect();
-    const slot = Math.floor((e.clientY - r.top) / ITEM_H) - 2;
-    const i = Math.round(wheel.scrollTop / ITEM_H) + slot;
-    if (i >= 0 && i < wheelOpts.length) chooseQuality(i);
-  });
-  wheel.addEventListener('keydown', (e) => {
-    const i = wheelIndex();
-    if (e.key === 'ArrowUp') { e.preventDefault(); scrollWheelTo(i - 1, true); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); scrollWheelTo(i + 1, true); }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chooseQuality(i); }
-    else if (e.key === 'Escape') { e.preventDefault(); qOpen(false); $('qBtn').focus(); }
-  });
   const qOpen = (on) => {
     $('qMenu').classList.toggle('hidden', !on);
     $('qBtn').setAttribute('aria-expanded', String(on));
     if (!on) return;
     $('avMenu').classList.add('hidden');
-    buildWheel();
-    const sel = Math.max(0, wheelOpts.findIndex((o) => o.val === qCurrentVal()));
-    scrollWheelTo(sel, false);
-    paintWheel();
-    wheel.focus({ preventScroll: true });
+    qWheel.render(qualityOptions(), qCurrentVal());
   };
   $('qBtn').onclick = (e) => { e.stopPropagation(); qOpen($('qMenu').classList.contains('hidden')); };
   document.addEventListener('click', (e) => {
@@ -646,23 +664,59 @@
     return `Ses: ${d.audio?.name || 'varsayılan'}, altyazı: ${subName(d.sub1) || 'kapalı'}${d.sub2 ? ' ve ' + subName(d.sub2) : ''}`;
   };
 
+  // Ses ve altyazı seçenekleri; menüde birer satır, dokununca çark açılır
+  const avOpts = { audio: [], sub1: [], sub2: [] };
+  const AV_SEL = { audio: 'audioSel', sub1: 'sub1Sel', sub2: 'sub2Sel' };
+  const AV_TITLE = { audio: 'Ses', sub1: 'Altyazı', sub2: 'İkinci altyazı' };
   function renderAvMenu() {
     const src = room.source;
     const eff = effective();
     $('followHost').checked = prefs.followHost;
     const audios = hls?.audioTracks?.length ? hls.audioTracks.map((t) => ({ name: t.name, lang: t.lang })) : src?.audios || [];
-    $('audioSel').innerHTML = audios.length
-      ? audios.map((a, i) => `<option value="${i}">${esc(a.name)}${a.lang ? ` (${esc(a.lang)})` : ''}</option>`).join('')
-      : '<option>Tek ses parçası</option>';
+    avOpts.audio = audios.length ? audios.map((a, i) => ({ val: String(i), name: a.name, desc: a.lang || '' })) : [{ val: '', name: 'Tek ses parçası', desc: '' }];
     const ai = audios.findIndex((a) => eff.audio && a.name === eff.audio.name && (a.lang || '') === (eff.audio.lang || ''));
-    if (ai >= 0) $('audioSel').value = String(ai);
-    $('audioSel').disabled = audios.length < 2;
-    const subOpts = (src?.subtitles || []).map((s) => `<option value="${s.id}">${esc(s.name)}${s.lang ? ` (${esc(s.lang)})` : ''}${s.ready ? '' : ', hazırlanıyor'}</option>`).join('');
-    $('sub1Sel').innerHTML = `<option value="">Kapalı</option>${subOpts}`;
-    $('sub2Sel').innerHTML = `<option value="">Kapalı</option>${subOpts}`;
-    $('sub1Sel').value = eff.sub1 || '';
-    $('sub2Sel').value = eff.sub2 || '';
+    const subs = (src?.subtitles || []).map((s) => ({ val: s.id, name: s.name, desc: [s.lang, s.ready ? '' : 'hazırlanıyor'].filter(Boolean).join(' · ') }));
+    avOpts.sub1 = [{ val: '', name: 'Kapalı', desc: '' }, ...subs];
+    avOpts.sub2 = [{ val: '', name: 'Kapalı', desc: '' }, ...subs];
+    const fill = (kind, val) => {
+      const sel = $(AV_SEL[kind]);
+      sel.innerHTML = avOpts[kind].map((o) => `<option value="${esc(o.val)}">${esc(o.name)}</option>`).join('');
+      sel.value = val;
+      const o = avOpts[kind].find((x) => x.val === sel.value) || avOpts[kind][0];
+      const btn = document.querySelector(`.pick[data-kind="${kind}"]`);
+      btn.querySelector('.pv').textContent = o?.name || '';
+      btn.querySelector('.pl').textContent = o?.desc ? o.desc.split(' · ')[0] : '';
+    };
+    fill('audio', ai >= 0 ? String(ai) : avOpts.audio[0].val);
+    fill('sub1', eff.sub1 || '');
+    fill('sub2', eff.sub2 || '');
+    document.querySelector('.pick[data-kind="audio"]').disabled = audios.length < 2;
   }
+  let avKind = null;
+  const avWheel = makeWheel($('avWheelWrap'), {
+    onChoose: (o) => {
+      const kind = avKind;
+      const sel = $(AV_SEL[kind]);
+      if (sel.value !== o.val) {
+        sel.value = o.val;
+        onAvChange(kind);
+      }
+      setTimeout(() => { if (avKind === kind) avPick(null); }, 280);
+    },
+    onEscape: () => avPick(null),
+  });
+  function avPick(kind) {
+    const back = avKind;
+    avKind = kind;
+    $('avMain').classList.toggle('hidden', !!kind);
+    $('avPick').classList.toggle('hidden', !kind);
+    $('avMenu').classList.toggle('picking', !!kind);
+    if (!kind) return back && document.querySelector(`.pick[data-kind="${back}"]`)?.focus({ preventScroll: true });
+    $('pickTitle').textContent = AV_TITLE[kind];
+    avWheel.render(avOpts[kind], $(AV_SEL[kind]).value);
+  }
+  document.querySelectorAll('.pick').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); avPick(b.dataset.kind); }));
+  $('pickBack').onclick = (e) => { e.stopPropagation(); avPick(null); };
 
   function applyTrackPrefs() {
     const eff = effective();
@@ -693,9 +747,6 @@
     renderAvMenu();
     applyTrackPrefs();
   }
-  $('audioSel').onchange = () => onAvChange('audio');
-  $('sub1Sel').onchange = () => onAvChange('sub1');
-  $('sub2Sel').onchange = () => onAvChange('sub2');
   $('followHost').onchange = (e) => {
     prefs.followHost = e.target.checked;
     savePrefs();
@@ -703,7 +754,7 @@
     applyTrackPrefs();
     localNotify('info', prefs.followHost ? 'Oda ses/altyazı ayarları uygulanıyor' : 'Kendi ses ve altyazı seçimin geçerli', prefs.followHost ? describeDefaults() : '');
   };
-  $('avBtn').onclick = (e) => { e.stopPropagation(); $('qMenu').classList.add('hidden'); $('avMenu').classList.toggle('hidden'); renderAvMenu(); };
+  $('avBtn').onclick = (e) => { e.stopPropagation(); $('qMenu').classList.add('hidden'); avPick(null); $('avMenu').classList.toggle('hidden'); renderAvMenu(); };
   document.addEventListener('click', (e) => {
     if (!$('avMenu').contains(e.target) && !$('avBtn').contains(e.target)) $('avMenu').classList.add('hidden');
   });

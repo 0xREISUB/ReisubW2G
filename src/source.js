@@ -1,6 +1,7 @@
 // Seçilen video kaynağı: HLS/MP4 proxy, 400 MB önbellek ve ön-yükleme (prefetch).
 import { parseMaster, parseMedia, isMaster, rewritePlaylist, resLabel } from './playlist.js';
 import { upstreamFetch, upstreamText, probeSize, sanitizeHeaders } from './upstream.js';
+import { Ladder } from './ladder.js';
 import { mergeSegmentedVtt, anyToCues, toVtt, guessLang, LANG_NAMES } from './subtitles.js';
 
 // Segmentin başına eklenmiş sahte başlığı (PNG/JPEG/GIF vb.) atıp gerçek TS/fMP4 verisini bulur
@@ -82,6 +83,7 @@ export class Source {
       title: this.room.capture?.pageTitle || '',
       duration: this.duration,
       live: this.live,
+      ladder: this.ladder ? this.ladder.rungs.map((r) => r.height) : [],
       variants: this.variants.map((v) => ({ height: v.height, width: v.width, bandwidth: v.bandwidth, codecs: v.codecs })),
       best: this.kind === 'file' ? 'Orijinal dosya' : this.variants[0] ? resLabel(this.variants[0].height) : '?',
       audios: this.audios.map(({ url, ...a }) => a),
@@ -134,6 +136,7 @@ export class Source {
       this.duration = v?.totalDuration || this.duration;
       this.live = v ? !v.endList : false;
       if (v?.encrypted) n('info', 'Şifreli segmentler (AES-128)', 'Anahtar da proxy üzerinden iletilecek');
+      await this.#buildLadder();
     } else {
       const p = await probeSize(this.url, this.headers);
       this.size = p.size;
@@ -148,6 +151,20 @@ export class Source {
       this.#buildAllSubs();
     } else {
       n('info', 'Altyazı bulunamadı', 'Altyazı dosyasını elle ekleyebilirsin (Altyazı ekle)');
+    }
+  }
+
+  // Tek çözünürlük geldiyse alt kaliteleri sunucuda üret (720p, 480p, 360p, 144p…)
+  async #buildLadder() {
+    try {
+      const l = await Promise.race([Ladder.create(this), new Promise((r) => setTimeout(() => r(null), 20000))]);
+      if (!l) return;
+      this.ladder = l;
+      const v = this.variants[0];
+      Object.assign(v, { height: l.height, width: l.width });
+      this.room.notify('success', 'Alt kaliteler eklendi', `Kaynak yalnızca ${l.height}p veriyor; ${l.rungs.map((r) => r.height + 'p').join(', ')} sunucuda küçültülerek sunulacak. Seçen olursa hazırlanır.`);
+    } catch (e) {
+      this.room.notify('debug', 'Alt kaliteler üretilemedi', e.message);
     }
   }
 
@@ -183,7 +200,22 @@ export class Source {
 
   masterPlaylist() {
     const text = this.masterRaw;
-    return rewritePlaylist(text, this.url, (u, k, br) => this.proxyUrl(u, k, br), { dropSubtitles: true });
+    const map = (u, k, br) => this.proxyUrl(u, k, br);
+    if (!this.ladder) return rewritePlaylist(text, this.url, map, { dropSubtitles: true });
+    const l = this.ladder;
+    if (isMaster(text)) {
+      const audio = /AUDIO="([^"]*)"/.exec(text.split(/\r?\n/).find((x) => x.startsWith('#EXT-X-STREAM-INF:')) || '')?.[1];
+      return rewritePlaylist(text, this.url, map, { dropSubtitles: true }).trimEnd() + '\n' + l.streamInfs(audio).join('\n') + '\n';
+    }
+    // Master yoktu: orijinali ve küçültülmüşleri içeren bir master yaz. Orijinal ilk sırada (başlangıç kalitesi).
+    const video = this.tracks.find((t) => t.name === 'video');
+    if (!this.playlistText.has(video.url)) this.playlistText.set(video.url, { text, at: Date.now() });
+    return [
+      '#EXTM3U', '#EXT-X-VERSION:3',
+      `#EXT-X-STREAM-INF:BANDWIDTH=${Math.max(l.origBps, (l.rungs[0]?.kbps || 0) * 1000 + 300000)},RESOLUTION=${l.width}x${l.height}`,
+      this.proxyUrl(video.url, 'playlist'),
+      ...l.streamInfs(null),
+    ].join('\n') + '\n';
   }
 
   async mediaPlaylist(url) {

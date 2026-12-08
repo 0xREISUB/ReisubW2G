@@ -59,6 +59,11 @@ v720/index.m3u8
 v1080/index.m3u8
 EOF
 cd ..
+echo "Tek çözünürlüklü HLS (ses gömülü, master yok)…"
+mkdir -p single
+ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=1920x1080:rate=25:duration=$DUR" -f lavfi -i "sine=frequency=550:duration=$DUR" \
+  -c:v libx264 -preset ultrafast -b:v 4500k -g 50 -keyint_min 50 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k \
+  -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename "single/s%04d.ts" single/index.m3u8
 echo "MP4 dosyası…"
 ffmpeg -loglevel error -y -f lavfi -i "testsrc=size=1280x720:rate=25:duration=$DUR" -f lavfi -i "sine=frequency=500:duration=$DUR" \
   -c:v libx264 -preset ultrafast -b:v 3000k -pix_fmt yuv420p -c:a aac -movflags +faststart movie.mp4

@@ -12,6 +12,7 @@ npm start            # http://localhost:3000
 ```
 
 Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`).
+İsteğe bağlı: `ffmpeg` (tek çözünürlüklü kaynaklara alt kalite üretmek için).
 
 | Ortam değişkeni | Varsayılan | Açıklama |
 |---|---|---|
@@ -20,6 +21,7 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
 | `CHROME_PATH` | – | Belirli bir Chrome/Chromium yolu |
 | `CAPTURE_MODE` | `auto` | `auto`: Xvfb varsa sanal ekranda gerçek Chrome penceresi, yoksa başsız · `xvfb` · `headless` · `headful` |
 | `HEADFUL` | – | `1` verilirse yakalama tarayıcısı ekranında görünür açılır |
+| `TRANSCODE_JOBS` | 2 | Aynı anda çalışan ffmpeg küçültme işi |
 
 ## Özellikler
 
@@ -49,9 +51,16 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
   (varsayılan 8 sn) arabelleğe alması beklenir, sonra herkes aynı anda başlar. Biri takılırsa herkes
   durur ve bekler. Küçük sapmalar oynatma hızıyla, büyükler atlamayla düzeltilir.
 - **Kişisel çözünürlük**: Otomatik (bağlantıya göre) ya da elle seçilir. Kimse diğerini etkilemez.
+  Seçim döner çarkla yapılır: çevirmek göz gezdirir, uygulamak için satıra tıklanır.
+- **Alt kaliteler**: Kaynak yalnızca tek çözünürlük veriyorsa (ör. 1080p) sunucu 720p, 480p, 360p ve
+  144p varyantları ekler. Biri seçince segmentler ffmpeg ile (düşük öncelikte, zaman damgaları korunarak)
+  küçültülür, sonraki birkaç segment önceden hazırlanır ve sonuç önbelleğe girer. Otomatik mod
+  orijinalde kalır; küçültülmüş kaliteler yalnızca elle seçilir. Canlı yayınlarda ve şifreli
+  segmentlerde, ayrıca doğrudan MP4 dosyalarında yapılmaz.
 - **Ses ve altyazı**: Sitedeki ses parçaları (örn. Türkçe dublaj) ve altyazılar (HLS segmentli WebVTT,
   harici SRT/VTT/ASS) listelenir. **Çift altyazı** desteklenir. Kurucunun seçimleri oda varsayılanıdır
-  ve izleyicilere açık gelir. İzleyici kendi seçimini yapınca kişisel moda geçer. Altyazı kaydırma,
+  ve izleyicilere açık gelir. İzleyici kendi seçimini yapınca kişisel moda geçer. Ses ve altyazı da
+  kalite gibi döner çarkla seçilir. Altyazı kaydırma,
   boyut ve dosya yükleme de var.
 - **Bildirimler**: Sunucuda olan her şey (tarayıcı, yakalanan istekler, aday analizi, ön-yükleme,
   tampon durumu, hatalar, üye olayları) baloncuk + bildirim geçmişi olarak gösterilir. Ayrıca istatistik
@@ -85,16 +94,17 @@ src/source.js     HLS/MP4 proxy, önbellek, ön-yükleme, altyazı birleştirme
 src/cache.js      Bayt sınırlı, oynatma konumuna göre tahliye eden önbellek
 src/playlist.js   m3u8 ayrıştırma / yeniden yazma
 src/subtitles.js  VTT/SRT/ASS dönüşümleri, dil tahmini
+src/ladder.js     Tek çözünürlüklü kaynaklar için ffmpeg ile alt kaliteler
 public/           Arayüz (hls.js, özel kontroller, altyazı çizici)
 ```
 
 Proxy uçları: `/hls/:oda/master.m3u8`, `/hls/:oda/pl?u=`, `/hls/:oda/seg?u=`, `/file/:oda/media`,
-`/subs/:oda/:id.vtt`.
+`/subs/:oda/:id.vtt`, alt kaliteler için `/hls/:oda/tx.m3u8?h=` ve `/hls/:oda/tx?h=&i=`.
 
 ## Test
 
 ```bash
-npm run testmedia      # ffmpeg ile 3 çözünürlük + 2 ses + 2 altyazılı HLS ve MP4 üretir
+npm run testmedia      # ffmpeg ile 3 çözünürlük + 2 ses + 2 altyazılı HLS, tek çözünürlüklü HLS ve MP4 üretir
 npm run testsite       # http://localhost:8090 sahte film siteleri (Referer ister)
                        #  /watch/protected: başka kökenden iframe, bot/devtools tespiti, isTrusted tıklama,
                        #  blob playlist, uzantısız listeler, PNG kılığında segmentler

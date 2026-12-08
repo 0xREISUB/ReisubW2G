@@ -102,6 +102,19 @@ app.get('/hls/:id/seg', withSource(async (room, src, req, res) => {
   res.set('cache-control', 'no-store');
   res.end(entry.buf);
 }));
+app.get('/hls/:id/tx.m3u8', withSource(async (room, src, req, res) => {
+  if (!src.ladder) return res.status(404).send('Alt kalite yok');
+  res.type(M3U8).set('cache-control', 'no-store').send(src.ladder.mediaPlaylist(Number(req.query.h)));
+}));
+app.get('/hls/:id/tx', withSource(async (room, src, req, res) => {
+  if (!src.ladder) return res.status(404).send('Alt kalite yok');
+  const { entry, cached } = await src.ladder.segment(Number(req.query.h), Number(req.query.i));
+  room.served += entry.buf.length;
+  res.set('content-type', 'video/mp2t');
+  res.set('x-w2g-cache', cached ? 'HIT' : 'MISS');
+  res.set('cache-control', 'no-store');
+  res.end(entry.buf);
+}));
 app.get('/file/:id/media', withSource(async (room, src, req, res) => src.serveFile(req, res)));
 app.get('/subs/:id/:sub', withSource(async (room, src, req, res) => {
   const vtt = await src.subtitleVtt(req.params.sub.replace(/\.vtt$/, ''));
