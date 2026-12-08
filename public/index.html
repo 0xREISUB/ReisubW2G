@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>w2g — birlikte izle</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="landing">
+  <main class="landing-card">
+    <h1>w2g<span>birlikte izle</span></h1>
+    <p class="muted">Bir oda aç, izlemek istediğin sayfanın bağlantısını ver. Sunucu videonun kaynağını yakalar, en yüksek çözünürlüğü 400 MB'lık tampona alır ve odadaki herkes aynı anda izler.</p>
+    <label>Adın <input id="name" maxlength="24" placeholder="Örn. Yusuf" /></label>
+    <button id="create" class="primary">Yeni oda aç</button>
+    <div class="or">ya da</div>
+    <div class="row">
+      <input id="code" placeholder="Oda kodu" maxlength="12" />
+      <button id="join">Katıl</button>
+    </div>
+    <p id="err" class="err"></p>
+  </main>
+  <script>
+    const nameEl = document.getElementById('name');
+    nameEl.value = localStorage.getItem('w2g-name') || '';
+    const saveName = () => localStorage.setItem('w2g-name', nameEl.value.trim() || 'Misafir');
+    document.getElementById('create').onclick = async () => {
+      saveName();
+      const r = await fetch('/api/rooms', { method: 'POST' }).then((r) => r.json());
+      localStorage.setItem('w2g-host-' + r.roomId, r.hostToken);
+      location.href = '/r/' + r.roomId;
+    };
+    document.getElementById('join').onclick = async () => {
+      saveName();
+      const code = document.getElementById('code').value.trim().split('/').pop();
+      const r = await fetch('/api/rooms/' + encodeURIComponent(code));
+      if (!r.ok) return (document.getElementById('err').textContent = 'Oda bulunamadı');
+      location.href = '/r/' + code;
+    };
+  </script>
+</body>
+</html>

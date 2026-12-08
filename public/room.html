@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>w2g oda</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="top">
+    <a class="logo" href="/" style="color:inherit;text-decoration:none">w<b>2</b>g</a>
+    <span class="pill">Oda <b id="roomCode"></b> <button id="copyLink" style="padding:1px 7px;font-size:11px">Bağlantıyı kopyala</button></span>
+    <span class="pill" id="roleBadge"></span>
+    <span class="spacer"></span>
+    <span class="pill" id="syncPill" title="Sunucuyla saat farkı / gecikme">senkron —</span>
+    <span class="pill"><span class="dot" id="connDot"></span><span id="connText">bağlanıyor</span></span>
+  </header>
+
+  <div class="layout">
+    <section class="main">
+      <div class="loadbar" id="loadbar">
+        <input id="urlInput" placeholder="İzlenecek sayfanın bağlantısı (veya doğrudan .m3u8 / .mp4)" />
+        <button class="primary" id="loadBtn">Yakala ve yükle</button>
+      </div>
+
+      <div class="player idle" id="player">
+        <video id="video" playsinline preload="auto"></video>
+        <div class="empty" id="empty">
+          <div>
+            <h2 style="margin:0 0 6px">Henüz video yok</h2>
+            <div>Oda kurucusu üstteki kutuya bir sayfa bağlantısı yapıştırınca kaynak yakalanacak.</div>
+          </div>
+        </div>
+        <div class="subs" id="subs"><div class="sub2"></div><div class="sub1"></div></div>
+        <div class="overlay hidden" id="overlay"><div class="box" id="overlayBox"></div></div>
+        <div class="controls" id="controls">
+          <div class="seekwrap" id="seek">
+            <div class="track"><div class="srv" id="srvBar"></div><div class="buf" id="bufBar"></div><div class="prog" id="progBar"></div></div>
+            <div class="knob" id="knob"></div>
+            <div class="hover hidden" id="seekHover"></div>
+          </div>
+          <div class="ctrlrow">
+            <button id="playBtn" title="Herkes için oynat/durdur (Boşluk)">▶</button>
+            <button id="back10" title="10 sn geri (←)">⟲10</button>
+            <button id="fwd10" title="10 sn ileri (→)">10⟳</button>
+            <span class="time" id="timeText">0:00 / 0:00</span>
+            <span class="badge hidden" id="liveBadge">CANLI</span>
+            <span class="spacer"></span>
+            <button id="muteBtn" title="Ses">🔊</button>
+            <input type="range" id="vol" min="0" max="1" step="0.02" value="1" />
+            <select id="quality" title="Çözünürlük (yalnızca senin için)"><option value="auto">Otomatik</option></select>
+            <button id="avBtn" title="Ses ve altyazı">💬 Ses/Altyazı</button>
+            <button id="fsBtn" title="Tam ekran (F)">⛶</button>
+          </div>
+        </div>
+        <div class="menu hidden" id="avMenu">
+          <h4>Ses & Altyazı</h4>
+          <label class="check"><input type="checkbox" id="followHost" checked /> <span id="followLabel">Oda varsayılanlarını kullan</span></label>
+          <div class="note" id="followNote"></div>
+          <label>Ses parçası <select id="audioSel"></select></label>
+          <label>Altyazı <select id="sub1Sel"></select></label>
+          <label>İkinci altyazı (çift altyazı) <select id="sub2Sel"></select></label>
+          <label>Altyazı kaydırma: <span id="offVal">0.0 sn</span><input type="range" id="subOffset" min="-10" max="10" step="0.1" value="0" /></label>
+          <label>Altyazı boyutu<input type="range" id="subSize" min="14" max="48" step="1" value="26" /></label>
+          <div class="toolbar">
+            <button id="addSubBtn">Altyazı dosyası ekle…</button>
+            <input type="file" id="subFile" accept=".srt,.vtt,.ass,.ssa" class="hidden" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card hidden" id="captureCard">
+        <h3>Kaynak yakalama <span class="pill" id="capStatus"></span> <span class="muted" id="capTitle" style="font-weight:400"></span></h3>
+        <div class="capgrid">
+          <div>
+            <div class="shot" id="shot"><img id="shotImg" alt="" /><div class="ph" id="shotPh">Uzak tarayıcı görüntüsü bekleniyor…</div></div>
+            <div class="toolbar" id="capTools">
+              <button data-ev="retry">▶ Oynatmayı tekrar dene</button>
+              <button data-ev="back">← Geri</button>
+              <button data-ev="scroll">↓ Kaydır</button>
+              <button data-key="Enter">Enter</button>
+              <button data-key="Space">Boşluk</button>
+              <button data-key="Escape">Esc</button>
+              <button id="capClose">Tarayıcıyı kapat</button>
+            </div>
+            <div class="note muted" style="font-size:11px;margin-top:6px">Görüntüye tıklayınca tıklama uzak tarayıcıya iletilir (reklam kapatma, oynat tuşu, bölüm seçimi…).</div>
+          </div>
+          <div>
+            <table>
+              <thead><tr><th>Tür</th><th>Bilgi</th><th>Puan</th><th></th></tr></thead>
+              <tbody id="candBody"><tr><td colspan="4" class="muted">Henüz aday yok</td></tr></tbody>
+            </table>
+            <div class="section-title">Sayfadaki altyazı dosyaları</div>
+            <div id="capSubs" class="muted" style="font-size:12px">—</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="tabs" id="tabs">
+        <button data-tab="members" class="on">Üyeler</button>
+        <button data-tab="log">Bildirimler <span class="cnt hidden" id="logCnt"></span></button>
+        <button data-tab="stats">İstatistik</button>
+        <button data-tab="chat">Sohbet <span class="cnt hidden" id="chatCnt"></span></button>
+        <button data-tab="settings">Ayarlar</button>
+      </div>
+      <div class="tabpane" data-pane="members" id="membersPane"></div>
+      <div class="tabpane hidden" data-pane="log">
+        <div class="logfilter">
+          <label><input type="checkbox" id="showDebug" /> ayrıntılar</label>
+          <span class="spacer"></span>
+          <button id="clearLog" style="padding:3px 8px;font-size:11px">Temizle</button>
+        </div>
+        <div class="log" id="logList"></div>
+      </div>
+      <div class="tabpane hidden" data-pane="stats" id="statsPane"></div>
+      <div class="tabpane hidden flexcol" data-pane="chat">
+        <div class="chatlist" id="chatList"></div>
+        <form class="chatform" id="chatForm"><input id="chatInput" placeholder="Mesaj…" maxlength="500" /><button>Gönder</button></form>
+      </div>
+      <div class="tabpane hidden settings" data-pane="settings">
+        <div class="section-title">Oda (kurucu değiştirir)</div>
+        <label>Herkesi bekle (senkron başlatma) <input type="checkbox" id="setWait" /></label>
+        <label>Başlamak için gereken tampon (sn) <input type="number" id="setReady" min="1" max="120" /></label>
+        <label>En fazla bekleme (sn) <input type="number" id="setMaxWait" min="3" max="300" /></label>
+        <label>Biri takılınca herkesi durdur <input type="checkbox" id="setStall" /></label>
+        <div class="section-title">Bu cihaz</div>
+        <label>Adın <input id="setName" maxlength="24" style="width:150px" /></label>
+        <label>Bildirim baloncukları <select id="setToasts"><option value="all">Hepsi</option><option value="important">Önemli olanlar</option><option value="none">Kapalı</option></select></label>
+        <label>Sekme arka plandayken masaüstü bildirimi <input type="checkbox" id="setDesktop" /></label>
+        <label>İstemci tamponu hedefi (sn) <input type="number" id="setClientBuf" min="30" max="900" /></label>
+      </div>
+    </aside>
+  </div>
+  <div id="toasts"></div>
+
+  <script src="/vendor/hls.js"></script>
+  <script src="/js/subs.js"></script>
+  <script src="/js/room.js"></script>
+</body>
+</html>

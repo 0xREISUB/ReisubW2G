@@ -1,0 +1,450 @@
+// Seçilen video kaynağı: HLS/MP4 proxy, 400 MB önbellek ve ön-yükleme (prefetch).
+import { parseMaster, parseMedia, isMaster, rewritePlaylist, resLabel } from './playlist.js';
+import { upstreamFetch, upstreamText, probeSize, sanitizeHeaders } from './upstream.js';
+import { mergeSegmentedVtt, anyToCues, toVtt, guessLang, LANG_NAMES } from './subtitles.js';
+
+const CHUNK = 2 * 1024 * 1024; // MP4 için parça boyutu
+const CONCURRENCY = 4;
+const MB = 1024 * 1024;
+
+const segKey = (url, br) => (br ? `${url}|${br}` : url);
+const fmtTime = (s) => {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h ? h + ':' : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+export class Source {
+  constructor(room, cand, externalSubs = []) {
+    this.room = room;
+    this.cache = room.cache;
+    this.kind = cand.kind; // 'hls' | 'file'
+    this.url = cand.url;
+    this.headers = sanitizeHeaders(cand.headers);
+    this.candidate = cand;
+    this.variants = [];
+    this.audios = [];
+    this.subtitles = [];
+    this.duration = cand.duration || 0;
+    this.live = !!cand.live;
+    this.segInfo = new Map(); // segKey -> { t, dur, track }
+    this.mediaLists = new Map(); // playlist url -> parsed
+    this.playlistText = new Map(); // playlist url -> { text, at }
+    this.tracks = []; // prefetch edilen listeler: { name, url, list }
+    this.externalSubs = externalSubs;
+    this.prefetch = {
+      running: false, done: false, aheadSec: 0, aheadBytes: 0, rateBps: 0, totalSegs: 0, cachedSegs: 0,
+      fetched: 0, failed: 0, lastMilestone: 0, budgetFull: false,
+    };
+    this.rateWin = [];
+    this.active = 0;
+    this.stopped = false;
+    this.cache.scorer = (meta) => this.#score(meta);
+  }
+
+  // Tahliye puanı: büyük olan önce atılır
+  #score(meta) {
+    if (!meta || meta.t === undefined) return 5e5;
+    if (meta.t < 0) return -1e9; // init/anahtar: asla önce atma
+    const pos = this.room.position();
+    if (meta.t + (meta.dur || 0) < pos - 15) return 1e6 + (pos - meta.t); // geride kalanlar
+    return meta.t - pos; // ileridekilerin en uzağı
+  }
+
+  summary() {
+    return {
+      kind: this.kind,
+      url: this.url,
+      title: this.room.capture?.pageTitle || '',
+      duration: this.duration,
+      live: this.live,
+      variants: this.variants.map((v) => ({ height: v.height, width: v.width, bandwidth: v.bandwidth, codecs: v.codecs })),
+      best: this.kind === 'file' ? 'Orijinal dosya' : this.variants[0] ? resLabel(this.variants[0].height) : '?',
+      audios: this.audios.map(({ url, ...a }) => a),
+      subtitles: this.subtitles.map(({ url, text, cues, building, headers, vtt, ...s }) => ({ ...s, ready: !!cues })),
+      size: this.size || 0,
+      playUrl: this.kind === 'hls' ? `/hls/${this.room.id}/master.m3u8` : `/file/${this.room.id}/media`,
+    };
+  }
+
+  async init() {
+    const n = this.room.notify.bind(this.room);
+    if (this.kind === 'hls') {
+      const { text, finalUrl } = await upstreamText(this.url, this.headers);
+      this.url = finalUrl;
+      this.masterRaw = text;
+      if (isMaster(text)) {
+        const m = parseMaster(text, finalUrl);
+        this.variants = m.variants;
+        const best = m.variants[0];
+        n('success', 'En yüksek çözünürlük seçildi', `${m.variants.length} varyant: ${m.variants.map((v) => resLabel(v.height)).join(', ')} → ön-yükleme ${resLabel(best.height)} (${(best.bandwidth / 1e6).toFixed(1)} Mbps)`);
+        const groupAudios = m.media.filter((x) => x.type === 'AUDIO' && (!best.audio || x.groupId === best.audio));
+        this.audios = groupAudios.map((a, i) => ({
+          id: i, name: a.name, lang: a.language, default: a.default, channels: a.channels, url: a.url,
+          label: `${a.name}${a.language ? ` (${LANG_NAMES[a.language] || a.language})` : ''}`,
+        }));
+        const seen = new Set();
+        for (const s of m.media.filter((x) => x.type === 'SUBTITLES' && x.url)) {
+          const k = `${s.name}|${s.language}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          this.subtitles.push({
+            id: `h${this.subtitles.length}`, origin: 'hls', name: s.name, lang: s.language || guessLang(s.name),
+            default: s.default, forced: s.forced, url: s.url,
+          });
+        }
+        await this.#loadTrack('video', best.url);
+        const defAudio = this.audios.find((a) => a.default) || this.audios[0];
+        if (defAudio?.url) await this.#loadTrack('audio', defAudio.url);
+        if (this.audios.length) n('info', 'Ses parçaları', this.audios.map((a) => a.label).join(' · '));
+      } else {
+        this.variants = [{ height: this.candidate.maxHeight || 0, width: 0, bandwidth: 0, codecs: '' }];
+        await this.#loadTrack('video', finalUrl, text);
+        n('info', 'Tek çözünürlüklü HLS', 'Master playlist yok; tek varyant kullanılacak');
+      }
+      const v = this.tracks[0]?.list;
+      this.duration = v?.totalDuration || this.duration;
+      this.live = v ? !v.endList : false;
+      if (v?.encrypted) n('info', 'Şifreli segmentler (AES-128)', 'Anahtar da proxy üzerinden iletilecek');
+    } else {
+      const p = await probeSize(this.url, this.headers);
+      this.size = p.size;
+      this.type = p.type || 'video/mp4';
+      this.rangeOk = p.rangeOk;
+      this.variants = [{ height: 0, width: 0, bandwidth: 0, codecs: this.type }];
+      n('info', 'Doğrudan video dosyası', `${(p.size / MB).toFixed(0)} MB, ${this.type}${p.rangeOk ? '' : ' — Range yok, önbellek devre dışı'}`);
+    }
+    for (const s of this.externalSubs) this.addExternalSubtitle(s.name, s.lang, s.text, 'site');
+    if (this.subtitles.length) {
+      n('info', 'Altyazılar', this.subtitles.map((s) => `${s.name}${s.lang ? ` [${s.lang}]` : ''}`).join(' · '));
+      this.#buildAllSubs();
+    } else {
+      n('info', 'Altyazı bulunamadı', 'Altyazı dosyasını elle ekleyebilirsin (Altyazı ekle)');
+    }
+  }
+
+  async #loadTrack(name, url, text) {
+    if (!text) ({ text, finalUrl: url } = await upstreamText(url, this.headers));
+    const list = parseMedia(text, url);
+    this.mediaLists.set(url, list);
+    this.#register(list, name);
+    const tr = this.tracks.find((t) => t.name === name);
+    if (tr) Object.assign(tr, { url, list });
+    else this.tracks.push({ name, url, list });
+    this.room.notify('debug', `Playlist yüklendi (${name})`, `${list.segments.length} segment, ${fmtTime(list.totalDuration)}${list.endList ? '' : ' (canlı)'}`);
+    return list;
+  }
+
+  #register(list, track) {
+    for (const s of list.segments) this.segInfo.set(segKey(s.url, s.br), { t: s.start, dur: s.duration, track });
+    if (list.mapUrl) this.segInfo.set(list.mapUrl, { t: -1, track });
+  }
+
+  async switchAudio(url) {
+    const tr = this.tracks.find((t) => t.name === 'audio');
+    if (!tr || tr.url === url) return;
+    await this.#loadTrack('audio', url).catch((e) => this.room.notify('error', 'Ses parçası yüklenemedi', e.message));
+    this.room.notify('info', 'Ön-yükleme sesi değişti', 'Sunucu tamponu artık oda varsayılan ses parçasını dolduruyor');
+  }
+
+  // ---- HLS proxy ----
+  proxyUrl(abs, kind, br) {
+    const base = `/hls/${this.room.id}/${kind === 'playlist' ? 'pl' : 'seg'}`;
+    return `${base}?u=${encodeURIComponent(abs)}${br ? `&br=${br}` : ''}`;
+  }
+
+  masterPlaylist() {
+    const text = this.masterRaw;
+    return rewritePlaylist(text, this.url, (u, k, br) => this.proxyUrl(u, k, br), { dropSubtitles: true });
+  }
+
+  async mediaPlaylist(url) {
+    const cached = this.playlistText.get(url);
+    const ttl = this.live ? 1500 : Infinity;
+    let text;
+    if (cached && Date.now() - cached.at < ttl) text = cached.text;
+    else {
+      const r = await upstreamText(url, this.headers);
+      text = r.text;
+      this.playlistText.set(url, { text, at: Date.now() });
+      const list = parseMedia(text, r.finalUrl);
+      this.mediaLists.set(url, list);
+      this.#register(list, 'other');
+    }
+    return rewritePlaylist(text, url, (u, k, br) => this.proxyUrl(u, k, br));
+  }
+
+  async segment(url, br) {
+    const key = segKey(url, br);
+    const meta = this.segInfo.get(key) || { t: -1 }; // bilinmeyen (anahtar vb.) korunur
+    return this.cache.getOrFetch(
+      key,
+      async () => {
+        const r = await upstreamFetch(url, this.headers, { range: br });
+        this.#rate(r.buf.length);
+        return { buf: r.buf, type: r.type };
+      },
+      meta,
+    );
+  }
+
+  // ---- MP4 proxy (parçalı önbellek) ----
+  #chunkMeta(i) {
+    if (!this.duration || !this.size) return { t: 0, dur: 0 };
+    const t = ((i * CHUNK) / this.size) * this.duration;
+    return { t, dur: (CHUNK / this.size) * this.duration };
+  }
+
+  async chunk(i) {
+    const start = i * CHUNK;
+    const end = Math.min(this.size, start + CHUNK) - 1;
+    return this.cache.getOrFetch(
+      `${this.url}|chunk${i}`,
+      async () => {
+        const r = await upstreamFetch(this.url, this.headers, { range: `${start}-${end}` });
+        this.#rate(r.buf.length);
+        return { buf: r.buf, type: this.type };
+      },
+      this.#chunkMeta(i),
+    );
+  }
+
+  async serveFile(req, res) {
+    if (!this.rangeOk || !this.size) {
+      // Önbelleksiz doğrudan aktarım
+      const h = sanitizeHeaders(this.headers);
+      if (req.headers.range) h.range = req.headers.range;
+      const up = await fetch(this.url, { headers: h });
+      res.status(up.status);
+      for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const v = up.headers.get(k);
+        if (v) res.setHeader(k, v);
+      }
+      const { Readable } = await import('node:stream');
+      return Readable.fromWeb(up.body).pipe(res);
+    }
+    const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    const start = m && m[1] ? Number(m[1]) : 0;
+    if (start >= this.size) {
+      res.status(416).setHeader('content-range', `bytes */${this.size}`);
+      return res.end();
+    }
+    const i = Math.floor(start / CHUNK);
+    const { entry } = await this.chunk(i);
+    const chunkStart = i * CHUNK;
+    let end = chunkStart + entry.buf.length - 1;
+    if (m && m[2]) end = Math.min(end, Number(m[2]));
+    const body = entry.buf.subarray(start - chunkStart, end - chunkStart + 1);
+    res.status(206);
+    res.setHeader('content-type', this.type);
+    res.setHeader('accept-ranges', 'bytes');
+    res.setHeader('content-range', `bytes ${start}-${end}/${this.size}`);
+    res.setHeader('content-length', body.length);
+    res.end(body);
+    this.room.served += body.length;
+  }
+
+  #rate(n) {
+    const now = Date.now();
+    this.rateWin.push([now, n]);
+    while (this.rateWin.length && now - this.rateWin[0][0] > 5000) this.rateWin.shift();
+  }
+
+  // ---- Ön-yükleme ----
+  startPrefetch() {
+    if (this.prefetch.running) return;
+    if (this.kind === 'file' && !this.rangeOk) return;
+    this.prefetch.running = true;
+    this.room.notify('info', 'Ön-yükleme başladı', `Hedef: ${(this.cache.maxBytes / MB).toFixed(0)} MB sunucu tamponu, en yüksek çözünürlükte`);
+    this.timer = setInterval(() => this.#tick().catch(() => {}), 1000);
+    this.#tick().catch(() => {});
+  }
+
+  stop() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    this.prefetch.running = false;
+  }
+
+  #plan() {
+    // Her parça için sıralı istek listesi: [{key, url, br, meta, est, track}]
+    const pos = this.room.position();
+    const plans = [];
+    if (this.kind === 'hls') {
+      const audioShare = this.tracks.length > 1 ? 0.12 : 0;
+      for (const tr of this.tracks) {
+        const share = tr.name === 'audio' ? audioShare : 1 - audioShare;
+        const segs = tr.list.segments;
+        let idx = segs.findIndex((s) => s.start + s.duration > pos);
+        if (idx < 0) idx = segs.length;
+        const items = [];
+        if (tr.list.mapUrl) items.push({ key: tr.list.mapUrl, url: tr.list.mapUrl, meta: { t: -1 }, est: 0, init: true });
+        for (let i = idx; i < segs.length; i++) {
+          const s = segs[i];
+          items.push({ key: segKey(s.url, s.br), url: s.url, br: s.br, meta: { t: s.start, dur: s.duration, track: tr.name }, seg: s });
+        }
+        plans.push({ track: tr.name, share, items, total: segs.length, segs });
+      }
+    } else {
+      const n = Math.ceil(this.size / CHUNK);
+      const frac = this.duration ? pos / this.duration : 0;
+      const idx = Math.max(0, Math.floor((frac * this.size) / CHUNK) - 1);
+      const items = [];
+      for (let i = idx; i < n; i++) items.push({ key: `${this.url}|chunk${i}`, chunk: i, meta: this.#chunkMeta(i) });
+      plans.push({ track: 'file', share: 1, items, total: n });
+    }
+    return { pos, plans };
+  }
+
+  async #tick() {
+    if (this.stopped) return;
+    if (this.live) {
+      // Canlı yayında listeleri tazele
+      for (const tr of this.tracks) {
+        if (Date.now() - (tr.refreshed || 0) > Math.max(2, tr.list.targetDuration) * 1000) {
+          tr.refreshed = Date.now();
+          await this.#loadTrack(tr.name, tr.url).catch(() => {});
+        }
+      }
+    }
+    const { pos, plans } = this.#plan();
+    const budget = this.cache.maxBytes * 0.92;
+    let totalAheadBytes = 0;
+    let aheadSec = Infinity;
+    let cachedSegs = 0;
+    let totalSegs = 0;
+    let allDone = true;
+    let budgetFull = false;
+    const queue = [];
+    for (const p of plans) {
+      totalSegs += p.total;
+      const trackBudget = budget * p.share;
+      let ahead = 0;
+      let contiguous = true;
+      let contigSec = pos;
+      const sizes = [];
+      for (const it of p.items) {
+        const e = this.cache.map.get(it.key);
+        if (e) sizes.push(e.size);
+      }
+      const avg = sizes.length ? sizes.reduce((a, b) => a + b, 0) / sizes.length : MB;
+      let trackDone = true;
+      for (const it of p.items) {
+        const e = this.cache.map.get(it.key);
+        if (e) {
+          ahead += e.size;
+          if (contiguous && it.meta.dur) contigSec = it.meta.t + it.meta.dur;
+          continue;
+        }
+        if (it.init) {
+          if (!this.cache.inflight.has(it.key)) queue.push(it);
+          continue;
+        }
+        contiguous = false;
+        trackDone = false;
+        if (ahead + avg > trackBudget || !this.cache.canFit(avg, it.meta)) {
+          budgetFull = true;
+          break;
+        }
+        if (!this.cache.inflight.has(it.key)) queue.push(it);
+        ahead += avg; // planlanan
+      }
+      if (!trackDone) allDone = false;
+      if (p.segs) cachedSegs += p.segs.filter((s) => this.cache.map.has(segKey(s.url, s.br))).length;
+      else cachedSegs += p.items.filter((it) => this.cache.map.has(it.key)).length;
+      totalAheadBytes += p.items.reduce((a, it) => a + (this.cache.map.get(it.key)?.size || 0), 0);
+      if (p.track !== 'audio') aheadSec = Math.min(aheadSec, contigSec - pos);
+    }
+    const pf = this.prefetch;
+    pf.aheadSec = Number.isFinite(aheadSec) ? Math.max(0, aheadSec) : 0;
+    pf.aheadBytes = totalAheadBytes;
+    pf.cachedSegs = cachedSegs;
+    pf.totalSegs = totalSegs;
+    pf.rateBps = this.rateWin.reduce((a, [, n]) => a + n, 0) / 5;
+    pf.position = pos;
+
+    if (this.kind === 'file' && !this.duration) {
+      // Süre bilinmeden pozisyon->bayt eşlemesi yapılamaz; yine de baştan yükle
+    }
+
+    // Kilometre taşı bildirimleri
+    const mb = totalAheadBytes / MB;
+    const step = Math.floor(mb / 50);
+    if (step > pf.lastMilestone) {
+      pf.lastMilestone = step;
+      this.room.notify('info', `Tampon: ${mb.toFixed(0)} MB`, `İleride ~${fmtTime(pf.aheadSec)} hazır · ${(pf.rateBps / MB * 8).toFixed(1)} Mbit/s`);
+    } else if (step < pf.lastMilestone - 1) pf.lastMilestone = step; // sarma sonrası sıfırla
+    budgetFull = budgetFull && queue.length === 0 && this.active === 0;
+    if (budgetFull && !pf.budgetFull) this.room.notify('success', `${(this.cache.maxBytes / MB).toFixed(0)} MB tampon doldu`, `İleride ~${fmtTime(pf.aheadSec)} sunucuda hazır; izledikçe ilerleyecek`);
+    pf.budgetFull = budgetFull;
+    if (allDone && !pf.done && !this.live) this.room.notify('success', 'Videonun sonuna kadar önbelleğe alındı', `${fmtTime(pos)} → son`);
+    pf.done = allDone && !this.live;
+
+    // Kuyruğu sınırlı eşzamanlılıkla çalıştır
+    for (const it of queue) {
+      if (this.active >= CONCURRENCY || this.stopped) break;
+      this.active++;
+      const p = it.chunk !== undefined ? this.chunk(it.chunk) : this.segment(it.url, it.br);
+      p.then(({ cached }) => {
+        if (!cached) pf.fetched++;
+      })
+        .catch((e) => {
+          pf.failed++;
+          if (pf.failed % 5 === 1) this.room.notify('error', 'Ön-yükleme hatası', `${e.message} — ${(it.url || this.url).slice(0, 120)}`);
+        })
+        .finally(() => this.active--);
+    }
+  }
+
+  // ---- Altyazılar ----
+  addExternalSubtitle(name, lang, text, origin = 'upload') {
+    const cues = anyToCues(text, name);
+    if (!cues.length) throw new Error('Altyazı ayrıştırılamadı');
+    const s = { id: `x${this.subtitles.length}`, origin, name, lang: lang || guessLang(name), cues, count: cues.length };
+    s.vtt = toVtt(cues);
+    this.subtitles.push(s);
+    return s;
+  }
+
+  async #buildAllSubs() {
+    for (const s of this.subtitles) if (s.origin === 'hls') this.subtitleVtt(s.id).catch(() => {});
+  }
+
+  async subtitleVtt(id) {
+    const s = this.subtitles.find((x) => x.id === id);
+    if (!s) throw new Error('altyazı yok');
+    if (s.vtt) return s.vtt;
+    if (!s.building) {
+      s.building = (async () => {
+        const { text, finalUrl } = await upstreamText(s.url, this.headers);
+        let texts;
+        if (text.trimStart().startsWith('#EXTM3U')) {
+          const list = parseMedia(text, finalUrl);
+          texts = new Array(list.segments.length);
+          let i = 0;
+          const worker = async () => {
+            while (i < list.segments.length) {
+              const k = i++;
+              const r = await upstreamFetch(list.segments[k].url, this.headers);
+              texts[k] = r.buf.toString('utf8');
+            }
+          };
+          await Promise.all(Array.from({ length: 6 }, worker));
+        } else texts = [text];
+        const cues = texts.length === 1 && !texts[0].includes('X-TIMESTAMP-MAP') ? anyToCues(texts[0], s.url) : mergeSegmentedVtt(texts);
+        s.cues = cues;
+        s.count = cues.length;
+        s.vtt = toVtt(cues);
+        this.room.notify('success', `Altyazı hazır: ${s.name}`, `${cues.length} satır${s.lang ? `, dil: ${s.lang}` : ''}`);
+        this.room.broadcastSource();
+        return s.vtt;
+      })().catch((e) => {
+        s.building = null;
+        this.room.notify('error', `Altyazı alınamadı: ${s.name}`, e.message);
+        throw e;
+      });
+    }
+    return s.building;
+  }
+}
