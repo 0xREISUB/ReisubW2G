@@ -41,11 +41,11 @@ const setCookie = (req, res) => {
 const safeNext = (n) => (typeof n === 'string' && n.startsWith('/') && !n.startsWith('//') ? n : '/');
 
 const loginPage = (next, error) => `<!doctype html><html lang="tr"><head><meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" /><title>w2g · giriş</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" /><title>ReisubW2G · giriş</title>
 <link rel="stylesheet" href="/fonts/instrument/index.css" /><link rel="stylesheet" href="/fonts/bricolage/index.css" />
 <link rel="stylesheet" href="/css/style.css" /></head>
 <body class="landing">
-<section class="marquee"><span class="brand">w2g</span><h1>Aynı film, aynı saniye.</h1>
+<section class="marquee"><span class="brand">Reisub<span>W2G</span></span><h1>Aynı film, aynı saniye.</h1>
 <p>Bu sunucu özel. Davet bağlantısıyla geldiysen otomatik girersin; yoksa oda sahibinden şifreyi iste.</p></section>
 <section class="entry"><form method="post" action="/login">
 <h2>Giriş</h2>

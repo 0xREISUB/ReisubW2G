@@ -1,4 +1,4 @@
-# w2g — birlikte izle (v0.1, prototip)
+# ReisubW2G — birlikte izle (v0.1, prototip)
 
 Bir sayfa bağlantısı verirsin; sunucu başsız bir Chrome ile sayfayı açar, videoyu başlatır,
 ağ trafiğinden video kaynağını (HLS `.m3u8` / MP4) yakalar, **en yüksek çözünürlüğü**
@@ -57,7 +57,7 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
   tampon durumu, hatalar, üye olayları) baloncuk + bildirim geçmişi olarak gösterilir. Ayrıca istatistik
   paneli, üye listesi (çözünürlük, tampon, sapma, ping), sohbet ve masaüstü bildirimi seçeneği bulunur.
 
-## Kendi tarayıcınla gönderme (w2g eklentisi)
+## Kendi tarayıcınla gönderme (ReisubW2G eklentisi)
 
 Sunucudaki Chrome otomasyonla yönetildiği için Cloudflare Turnstile gibi doğrulamalar onu içeri almaz
 (kutuya uzaktan sen tıklasan da). Bu sitelerde `extension/` klasöründeki Chrome eklentisi kullanılır:
@@ -106,6 +106,6 @@ node scripts/smoke-test.js http://localhost:8090/watch/hls   # uçtan uca test
 
 - DRM'li içerik (Widevine vb.) desteklenmez ve desteklenmeyecek. DASH (`.mpd`) henüz yok.
 - Süreli imzalı bağlantılar dolabilir. O zaman bağlantıyı yeniden yükle.
-- CAPTCHA / Cloudflare Turnstile otomatik çözülmez ve atlatılmaz. Bu siteler için w2g eklentisini kullan.
+- CAPTCHA / Cloudflare Turnstile otomatik çözülmez ve atlatılmaz. Bu siteler için ReisubW2G eklentisini kullan.
 - `ACCESS_KEY` ayarlı değilse kimlik doğrulama yok; sunucuya koyarken mutlaka ayarla.
 - Yalnızca izleme hakkın olan içerikler için kullan.

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>w2g · oda</title>
+  <title>ReisubW2G · oda</title>
   <link rel="stylesheet" href="/fonts/instrument/index.css" />
   <link rel="stylesheet" href="/fonts/bricolage/index.css" />
   <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body class="room">
   <header class="topbar">
-    <a class="brand" href="/" title="Ana sayfa">w2g</a>
+    <a class="brand" href="/" title="Ana sayfa">Reisub<span>W2G</span></a>
     <div class="roominfo">
       <span class="roomname">Oda <b id="roomCode"></b></span>
       <button class="btn ghost sm" id="copyLink" title="Davet bağlantısını kopyala">Davet bağlantısını kopyala</button>
@@ -19,7 +19,7 @@
     <button class="capchip hidden" id="capChip" title="Kaynak yakalamayı göster"><span class="pulse"></span><span id="capChipText">Kaynak aranıyor</span></button>
     <div class="avatars" id="avatars" title="Odadakiler"></div>
     <span class="conn" id="conn" title="Sunucu bağlantısı"><span class="dot" id="connDot"></span><span id="connText">Bağlanıyor</span></span>
-    <button class="btn primary" id="openAdd">Video ekle</button>
+    <button class="btn primary" id="openAdd" aria-label="Video ekle"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg><span>Video ekle</span></button>
     <button class="btn icon" id="openStats" title="İstatistikler" aria-label="İstatistikler">
       <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
     </button>
@@ -148,7 +148,7 @@
     <details class="extbox" id="extBox">
       <summary>Site doğrulama istiyor mu (Cloudflare vb.)? Kendi tarayıcınla gönder</summary>
       <div class="extbody">
-        <p>Sunucudaki tarayıcı otomasyonla yönetildiği için bazı siteler onu içeri almaz. Bu durumda sayfayı kendi Chrome'unda açarsın, doğrulamayı kendin geçersin; w2g eklentisi oynayan videonun linkini odaya gönderir. Video yine sunucu üzerinden herkese dağıtılır.</p>
+        <p>Sunucudaki tarayıcı otomasyonla yönetildiği için bazı siteler onu içeri almaz. Bu durumda sayfayı kendi Chrome'unda açarsın, doğrulamayı kendin geçersin; ReisubW2G eklentisi oynayan videonun linkini odaya gönderir. Video yine sunucu üzerinden herkese dağıtılır.</p>
         <ol>
           <li><a href="/w2g-eklenti.zip" download>Eklentiyi indir</a>, zip'i bir klasöre çıkar.</li>
           <li>Chrome'da <code>chrome://extensions</code> aç, sağ üstten <b>Geliştirici modu</b>nu aç, <b>Paketlenmemiş öğe yükle</b> ile klasörü seç.</li>

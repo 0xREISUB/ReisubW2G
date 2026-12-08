@@ -114,7 +114,7 @@
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, life);
     el.onclick = () => el.remove();
     if (prefs.desktop && document.hidden && IMPORTANT.has(level) && 'Notification' in window && Notification.permission === 'granted') {
-      try { new Notification(`w2g: ${title}`, { body: detail || '', tag: 'w2g' }); } catch {}
+      try { new Notification(`ReisubW2G: ${title}`, { body: detail || '', tag: 'w2g' }); } catch {}
     }
   }
   // Sohbette gösterilecek oda olayları
