@@ -1,0 +1,5 @@
+{
+  "name": { "message": "ReisubW2G yakalayıcı" },
+  "description": { "message": "Kendi tarayıcında açtığın sayfadaki video linkini ReisubW2G odana gönderir." },
+  "action": { "message": "ReisubW2G: videoyu odaya gönder" }
+}

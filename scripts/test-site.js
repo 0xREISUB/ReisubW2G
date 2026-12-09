@@ -25,6 +25,7 @@ app.get('/', (req, res) => res.send(page('Test Sitesi', `<ul>
   <li><a href="/watch/hls">HLS film (3 çözünürlük, 2 ses, 2 altyazı)</a></li>
   <li><a href="/watch/single">Tek çözünürlüklü HLS (1080p, ses gömülü)</a></li>
   <li><a href="/watch/mp4">MP4 film + harici SRT</a></li>
+  <li><a href="/watch/demo">Demo: gün batımı (1080p, EN/TR altyazı)</a></li>
   <li><a href="/watch/protected">Korumalı site (iframe + bot tespiti + gizli playlist)</a></li></ul>`)));
 
 mountProtected(app, ROOT, PORT, page);
@@ -47,6 +48,17 @@ app.get('/watch/single', (req, res) => res.send(page('Tek Kalite (HLS)', `
     document.getElementById('b').onclick = () => {
       document.getElementById('b').remove();
       const h = new Hls(); h.loadSource('/media/single/index.m3u8'); h.attachMedia(document.getElementById('v'));
+      document.getElementById('v').muted = true; document.getElementById('v').play();
+    };
+  </script>`)));
+
+app.get('/watch/demo', (req, res) => res.send(page(String(req.query.title || 'Sunset').replace(/[<>&"]/g, ''), `
+  <div class="p"><video id="v"></video><div class="big" id="b"><button class="vjs-big-play-button">▶ Oynat</button></div></div>
+  <script src="/vendor/hls.js"></script>
+  <script>
+    document.getElementById('b').onclick = () => {
+      document.getElementById('b').remove();
+      const h = new Hls(); h.loadSource('/media/demo/master.m3u8'); h.attachMedia(document.getElementById('v'));
       document.getElementById('v').muted = true; document.getElementById('v').play();
     };
   </script>`)));

@@ -16,6 +16,7 @@
   </section>
   <section class="entry">
     <form id="form">
+      <div class="langs" translate="no"><button type="button" data-lang="tr">TR</button><button type="button" data-lang="en">EN</button></div>
       <h2>Odaya gir</h2>
       <label>Görünecek adın <input id="name" maxlength="24" placeholder="Örn. Yusuf" autocomplete="nickname" /></label>
       <button class="btn primary" id="create" type="submit">Yeni oda aç</button>
@@ -27,7 +28,14 @@
       <p id="err" class="err" role="alert"></p>
     </form>
   </section>
+  <script src="/js/i18n.js"></script>
   <script>
+    I18N.start();
+    document.querySelectorAll('.langs [data-lang]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.lang === I18N.lang);
+      b.setAttribute('aria-pressed', b.dataset.lang === I18N.lang);
+      b.onclick = () => b.dataset.lang !== I18N.lang && I18N.setLang(b.dataset.lang);
+    });
     const gone = new URLSearchParams(location.search).get('yok');
     if (gone) {
       document.getElementById('err').textContent = `“${gone}” kodlu oda artık yok: kapanmış ya da sunucu yeniden başlamış olabilir. Yeni bir oda açabilirsin.`;
@@ -35,7 +43,7 @@
     }
     const nameEl = document.getElementById('name');
     nameEl.value = localStorage.getItem('w2g-name') || '';
-    const saveName = () => localStorage.setItem('w2g-name', nameEl.value.trim() || 'Misafir');
+    const saveName = () => localStorage.setItem('w2g-name', nameEl.value.trim() || I18N.T('Misafir'));
     document.getElementById('form').addEventListener('submit', async (e) => {
       e.preventDefault();
       saveName();

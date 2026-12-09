@@ -91,7 +91,7 @@ select { cursor: pointer; }
 
 /* ---------- ana düzen ---------- */
 .stage { height: calc(100% - 60px); display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
-.theater { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 22px 26px 18px; gap: 16px; overflow: hidden; }
+.theater { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 22px 26px 18px; gap: 16px; overflow: hidden; overflow: clip; }
 .screenwrap { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
 .glow {
   position: absolute; inset: 0; margin: auto; width: min(100%, calc(100cqh * 16 / 9)); aspect-ratio: 16 / 9; max-height: 100%;
@@ -357,6 +357,12 @@ body.landing { display: grid; grid-template-columns: 1.1fr 1fr; min-height: 100%
 .entry .divider::before, .entry .divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .entry .row { display: flex; gap: 8px; }
 .entry .row input { flex: 1; }
+.entry { position: relative; }
+.langs { position: absolute; top: 28px; right: 32px; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgb(255 255 255 / .05); border: 1px solid var(--line); }
+.langs button { all: unset; cursor: pointer; font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 5px 11px; border-radius: 999px; color: var(--mist); }
+.langs button:hover { color: var(--text); }
+.langs button.on { background: rgb(255 255 255 / .12); color: var(--text); }
+.langs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .err { color: var(--coral); min-height: 1.2em; margin: 0; font-size: 13px; }
 
 /* ---------- duyarlılık ---------- */

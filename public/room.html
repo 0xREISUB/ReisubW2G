@@ -41,7 +41,7 @@
             <p id="emptyText">Bir film sayfasının bağlantısını ekle; videoyu bulup herkes için hazırlayalım.</p>
             <button class="btn primary" id="emptyAdd">Video ekle</button>
           </div>
-          <div class="subs" id="subs"><div class="sub2"></div><div class="sub1"></div></div>
+          <div class="subs" id="subs" translate="no"><div class="sub2"></div><div class="sub1"></div></div>
           <div class="tapfx back" id="fxBack" aria-hidden="true"><span></span></div>
           <div class="tapfx fwd" id="fxFwd" aria-hidden="true"><span></span></div>
           <button class="bigplay" id="bigPlay" aria-label="Oynat / durdur"><svg viewBox="0 0 24 24"><path id="bigPlayIcon" d="M7 4.5v15l13-7.5z" /></svg></button>
@@ -205,9 +205,9 @@
         <p>Sunucudaki tarayıcı otomasyonla yönetildiği için bazı siteler onu içeri almaz. Bu durumda sayfayı kendi Chrome'unda açarsın, doğrulamayı kendin geçersin; ReisubW2G eklentisi oynayan videonun linkini odaya gönderir. Video yine sunucu üzerinden herkese dağıtılır.</p>
         <ol>
           <li><a href="/w2g-eklenti.zip" download>Eklentiyi indir</a>, zip'i bir klasöre çıkar.</li>
-          <li>Chrome'da <code>chrome://extensions</code> aç, sağ üstten <b>Geliştirici modu</b>nu aç, <b>Paketlenmemiş öğe yükle</b> ile klasörü seç.</li>
+          <li data-i18n-html="extStep2">Chrome'da <code>chrome://extensions</code> aç, sağ üstten <b>Geliştirici modu</b>nu aç, <b>Paketlenmemiş öğe yükle</b> ile klasörü seç.</li>
           <li><button class="btn ghost sm" type="button" id="extLink">Eklenti bağlantısını kopyala</button> ve eklenti penceresine yapıştır (oda başına bir kez).</li>
-          <li>Film sayfasını aç, videoyu başlat, eklenti simgesine tıklayıp <b>Odaya gönder</b>'e bas.</li>
+          <li data-i18n-html="extStep4">Film sayfasını aç, videoyu başlat, eklenti simgesine tıklayıp <b>Odaya gönder</b>'e bas.</li>
         </ol>
         <p class="hint">Eklenti bağlantısı oda kurucusu yetkisi taşır, kimseyle paylaşma. Cloudflare çerezlerin sunucuya gönderilmez.</p>
       </div>
@@ -264,6 +264,7 @@
       <label class="line">En uzun bekleme <span><input type="number" id="setMaxWait" min="3" max="300" /> sn</span></label>
       <label class="switch"><input type="checkbox" id="setStall" /><span class="track"></span>Biri takılırsa herkesi durdur</label>
       <h3>Bu cihaz</h3>
+      <label class="line">Dil <select id="setLang" translate="no"><option value="tr">Türkçe</option><option value="en">English</option></select></label>
       <label class="line">Adın <input id="setName" maxlength="24" /></label>
       <label class="line">Bildirim baloncukları
         <select id="setToasts"><option value="important">Yalnızca önemliler</option><option value="all">Hepsi</option><option value="none">Kapalı</option></select></label>
@@ -275,6 +276,8 @@
 
   <div id="toasts" aria-live="polite"></div>
 
+  <script src="/js/i18n.js"></script>
+  <script>I18N.start();</script>
   <script src="/vendor/hls.js"></script>
   <script src="/js/subs.js"></script>
   <script src="/js/room.js"></script>

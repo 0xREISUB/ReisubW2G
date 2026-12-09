@@ -40,20 +40,35 @@ const setCookie = (req, res) => {
 
 const safeNext = (n) => (typeof n === 'string' && n.startsWith('/') && !n.startsWith('//') ? n : '/');
 
-const loginPage = (next, error) => `<!doctype html><html lang="tr"><head><meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" /><title>ReisubW2G · giriş</title>
+// Giriş sayfası dili: önce sitede seçilen dil (w2g_lang çerezi), yoksa tarayıcının dili
+const LOGIN_TEXT = {
+  tr: { title: 'giriş', h1: 'Aynı film, aynı saniye.', p: 'Bu sunucu özel. Davet bağlantısıyla geldiysen otomatik girersin; yoksa oda sahibinden şifreyi iste.', h2: 'Giriş', key: 'Erişim şifresi', btn: 'Giriş yap', many: 'Çok fazla hatalı deneme. 10 dakika sonra tekrar dene.', wrong: 'Şifre yanlış.' },
+  en: { title: 'sign in', h1: 'Same movie, same second.', p: 'This server is private. An invite link signs you in automatically; otherwise ask the room owner for the password.', h2: 'Sign in', key: 'Access password', btn: 'Sign in', many: 'Too many wrong attempts. Try again in 10 minutes.', wrong: 'Wrong password.' },
+};
+const langOf = (req) => {
+  const c = /(?:^|;\s*)w2g_lang=(tr|en)\b/.exec(req.headers.cookie || '');
+  if (c) return c[1];
+  return /^\s*tr\b/i.test(req.headers['accept-language'] || '') ? 'tr' : 'en';
+};
+
+const loginPage = (req, next, errKey) => {
+  const lang = langOf(req);
+  const t = LOGIN_TEXT[lang];
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" /><title>ReisubW2G · ${t.title}</title>
 <link rel="stylesheet" href="/fonts/instrument/index.css" /><link rel="stylesheet" href="/fonts/bricolage/index.css" />
 <link rel="stylesheet" href="/css/style.css" /></head>
 <body class="landing">
-<section class="marquee"><span class="brand">Reisub<span>W2G</span></span><h1>Aynı film, aynı saniye.</h1>
-<p>Bu sunucu özel. Davet bağlantısıyla geldiysen otomatik girersin; yoksa oda sahibinden şifreyi iste.</p></section>
+<section class="marquee"><span class="brand">Reisub<span>W2G</span></span><h1>${t.h1}</h1>
+<p>${t.p}</p></section>
 <section class="entry"><form method="post" action="/login">
-<h2>Giriş</h2>
+<h2>${t.h2}</h2>
 <input type="hidden" name="next" value="${String(next).replace(/"/g, '&quot;')}" />
-<label>Erişim şifresi <input name="key" type="password" autocomplete="current-password" autofocus required /></label>
-<button class="btn primary" type="submit">Giriş yap</button>
-<p class="err" role="alert">${error || ''}</p>
+<label>${t.key} <input name="key" type="password" autocomplete="current-password" autofocus required /></label>
+<button class="btn primary" type="submit">${t.btn}</button>
+<p class="err" role="alert">${errKey ? t[errKey] : ''}</p>
 </form></section></body></html>`;
+};
 
 export function mountAuth(app) {
   if (!authEnabled) {
@@ -75,11 +90,11 @@ export function mountAuth(app) {
     if (isPage) return res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
     res.status(401).json({ error: 'Giriş gerekli' });
   });
-  app.get('/login', (req, res) => res.send(loginPage(safeNext(req.query.next), '')));
+  app.get('/login', (req, res) => res.send(loginPage(req, safeNext(req.query.next), '')));
   app.post('/login', express.urlencoded({ extended: false }), (req, res) => {
     const ip = req.ip;
     const f = fails.get(ip);
-    if (f && f.until > Date.now()) return res.status(429).send(loginPage(safeNext(req.body.next), 'Çok fazla hatalı deneme. 10 dakika sonra tekrar dene.'));
+    if (f && f.until > Date.now()) return res.status(429).send(loginPage(req, safeNext(req.body.next), 'many'));
     if (safeEq(req.body.key || '', KEY)) {
       fails.delete(ip);
       setCookie(req, res);
@@ -87,7 +102,7 @@ export function mountAuth(app) {
     }
     const n = (f?.n || 0) + 1;
     fails.set(ip, { n, until: n >= 8 ? Date.now() + 10 * 60000 : 0 });
-    res.status(401).send(loginPage(safeNext(req.body.next), 'Şifre yanlış.'));
+    res.status(401).send(loginPage(req, safeNext(req.body.next), 'wrong'));
   });
   app.get('/api/invite', (req, res) => res.json({ key: KEY }));
 }

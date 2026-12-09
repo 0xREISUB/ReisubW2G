@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "ReisubW2G yakalayıcı",
-  "version": "0.1.0",
-  "description": "Kendi tarayıcında açtığın sayfadaki video linkini ReisubW2G odana gönderir.",
+  "name": "__MSG_name__",
+  "version": "0.2.0",
+  "description": "__MSG_description__",
+  "default_locale": "en",
   "permissions": ["webRequest", "storage", "tabs"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "bg.js" },
-  "action": { "default_popup": "popup.html", "default_title": "ReisubW2G: videoyu odaya gönder" },
+  "action": { "default_popup": "popup.html", "default_title": "__MSG_action__" },
   "icons": { "128": "icon.png" },
   "content_scripts": [
     { "matches": ["<all_urls>"], "js": ["hook.js"], "all_frames": true, "match_about_blank": true, "run_at": "document_start", "world": "MAIN" },

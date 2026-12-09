@@ -9,7 +9,9 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "testmedia": "bash scripts/make-test-media.sh",
-    "testsite": "node scripts/test-site.js"
+    "testsite": "node scripts/test-site.js",
+    "demomedia": "bash scripts/make-demo-media.sh",
+    "screenshots": "node scripts/screenshots.js"
   },
   "license": "MIT",
   "dependencies": {

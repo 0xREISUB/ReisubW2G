@@ -1,0 +1,5 @@
+{
+  "name": { "message": "ReisubW2G capture" },
+  "description": { "message": "Sends the video link from a page you opened in your own browser to your ReisubW2G room." },
+  "action": { "message": "ReisubW2G: send the video to the room" }
+}

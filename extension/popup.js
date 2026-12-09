@@ -11,7 +11,7 @@ const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
 function parseLink(text) {
   const u = new URL(text.trim());
   const m = u.pathname.match(/\/r\/([\w-]+)/);
-  if (!m) throw new Error('Bağlantıda oda kodu yok (…/r/ODA biçiminde olmalı)');
+  if (!m) throw new Error(T('Bağlantıda oda kodu yok (…/r/ODA biçiminde olmalı)'));
   return { server: u.origin, room: m[1], key: u.searchParams.get('key') || '', ht: u.searchParams.get('ht') || '' };
 }
 
@@ -19,7 +19,7 @@ function api(path, opts = {}) {
   const headers = { 'content-type': 'application/json', ...(conn.key ? { 'x-w2g-key': conn.key } : {}), ...(conn.ht ? { 'x-w2g-host': conn.ht } : {}) };
   return fetch(conn.server + path, { ...opts, headers, credentials: 'omit' }).then(async (r) => {
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || `Sunucu ${r.status} döndü`);
+    if (!r.ok) throw new Error(body.error ? T(body.error) : T('Sunucu {a} döndü', r.status));
     return body;
   });
 }
@@ -30,20 +30,20 @@ function setConn(text, cls) {
 }
 
 async function checkRoom() {
-  setConn('Kontrol ediliyor…');
+  setConn(T('Kontrol ediliyor…'));
   $('otherRoom').textContent = '';
   try {
     const r = await api(`/api/rooms/${conn.room}`);
-    setConn(r.canAdd ? 'Bağlı' : 'Bağlı (sadece izleyici)', r.canAdd ? 'ok' : 'bad');
-    $('roomInfo').innerHTML = `Oda <b>${esc(conn.room)}</b> · ${r.members} kişi · ${esc(host(conn.server))}`;
-    if (!r.canAdd) $('otherRoom').textContent = 'Oda kurucusu sen değilsin ya da bağlantıda kurucu izni yok. Kurucunun "Eklenti bağlantısı"nı kullan.';
+    setConn(T(r.canAdd ? 'Bağlı' : 'Bağlı (sadece izleyici)'), r.canAdd ? 'ok' : 'bad');
+    $('roomInfo').innerHTML = `${LANG === 'en' ? 'Room' : 'Oda'} <b>${esc(conn.room)}</b> · ${r.members} ${LANG === 'en' ? 'people' : 'kişi'} · ${esc(host(conn.server))}`;
+    if (!r.canAdd) $('otherRoom').textContent = T('Oda kurucusu sen değilsin ya da bağlantıda kurucu izni yok. Kurucunun "Eklenti bağlantısı"nı kullan.');
     // Açık başka bir oda sekmesi varsa haber ver
     const tabs = await chrome.tabs.query({ url: `${conn.server}/r/*` });
     const other = tabs.map((t) => t.url.match(/\/r\/([\w-]+)/)?.[1]).find((id) => id && id !== conn.room);
-    if (other && r.canAdd) $('otherRoom').textContent = `Açık başka bir oda var (${other}). Ona göndermek için o odanın eklenti bağlantısını yapıştır.`;
+    if (other && r.canAdd) $('otherRoom').textContent = T('Açık başka bir oda var ({a}). Ona göndermek için o odanın eklenti bağlantısını yapıştır.', other);
     return r.canAdd;
   } catch (e) {
-    setConn('Bağlanamadı', 'bad');
+    setConn(T('Bağlanamadı'), 'bad');
     $('otherRoom').textContent = e.message;
     return false;
   }
@@ -53,23 +53,23 @@ function render() {
   const vids = state.items.filter((i) => i.kind !== 'sub');
   const subs = state.items.filter((i) => i.kind === 'sub');
   const rows = [...vids, ...subs].map((i) => {
-    const kind = i.kind === 'hls' ? 'Akış (m3u8)' : i.kind === 'file' ? 'Video dosyası' : 'Altyazı';
-    const tags = [i.hidden && 'gizli', i.frame === 'iframe' && 'gömülü', i.kind === 'file' && i.size && mb(i.size)].filter(Boolean);
+    const kind = T(i.kind === 'hls' ? 'Akış (m3u8)' : i.kind === 'file' ? 'Video dosyası' : 'Altyazı');
+    const tags = [i.hidden && T('gizli'), i.frame === 'iframe' && T('gömülü'), i.kind === 'file' && i.size && mb(i.size)].filter(Boolean);
     return `<div class="item ${i.kind === 'sub' ? 'sub' : ''}">
       <span class="k">${kind}${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</span>
-      ${i.kind === 'sub' ? '<span></span>' : `<button class="btn sm" data-id="${esc(i.id)}">Bunu gönder</button>`}
-      <span class="u" title="${esc(i.url)}">${esc(i.hidden ? 'Sayfanın bellekte oluşturduğu playlist' : fileName(i.url))} · ${esc(host(i.url))}</span></div>`;
+      ${i.kind === 'sub' ? '<span></span>' : `<button class="btn sm" data-id="${esc(i.id)}">${T('Bunu gönder')}</button>`}
+      <span class="u" title="${esc(i.url)}">${esc(i.hidden ? T('Sayfanın bellekte oluşturduğu playlist') : fileName(i.url))} · ${esc(host(i.url))}</span></div>`;
   });
   $('list').innerHTML = rows.join('');
   $('empty').classList.toggle('hidden', vids.length > 0);
   $('sendBest').disabled = !vids.length;
-  $('sendBest').textContent = vids.length ? `Odaya gönder (${vids.length} video${subs.length ? `, ${subs.length} altyazı` : ''})` : 'Odaya gönder';
+  $('sendBest').textContent = vids.length ? T('Odaya gönder ({a})', `${vids.length} video${subs.length ? `, ${subs.length} ${LANG === 'en' ? 'subtitles' : 'altyazı'}` : ''}`) : T('Odaya gönder');
 }
 
 async function send(prefer) {
   const msg = $('msg');
   msg.className = 'msg';
-  msg.textContent = 'Gönderiliyor…';
+  msg.textContent = T('Gönderiliyor…');
   document.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
     const items = state.items.map(({ id, at, ...i }) => i);
@@ -78,7 +78,7 @@ async function send(prefer) {
       body: JSON.stringify({ pageUrl: tab.url, title: tab.title, items, prefer: prefer?.url }),
     });
     msg.className = 'msg ok';
-    msg.textContent = 'Gönderildi. Sunucu linkleri inceliyor; sonucu odadaki bildirimlerden izleyebilirsin.';
+    msg.textContent = T('Gönderildi. Sunucu linkleri inceliyor; sonucu odadaki bildirimlerden izleyebilirsin.');
   } catch (e) {
     msg.className = 'msg bad';
     msg.textContent = e.message;
@@ -102,7 +102,7 @@ function showSetup(err = '') {
   $('main').classList.add('hidden');
   $('setup').classList.remove('hidden');
   $('setupErr').textContent = err;
-  setConn('Bağlı değil');
+  setConn(T('Bağlı değil'));
   $('linkInput').focus();
 }
 
@@ -113,7 +113,7 @@ $('linkForm').addEventListener('submit', async (e) => {
     await chrome.storage.local.set({ conn });
     showMain();
   } catch (err) {
-    showSetup(err.message.startsWith('Bağlantıda') ? err.message : 'Bu bir oda bağlantısı değil');
+    showSetup(err.message === T('Bağlantıda oda kodu yok (…/r/ODA biçiminde olmalı)') ? err.message : T('Bu bir oda bağlantısı değil'));
   }
 });
 $('changeRoom').onclick = () => showSetup();

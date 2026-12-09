@@ -7,7 +7,7 @@
   if (!clientId) sessionStorage.setItem('w2g-cid', (clientId = Math.random().toString(36).slice(2)));
   let myName = localStorage.getItem('w2g-name');
   if (!myName) {
-    myName = (prompt('Odada görünecek adın?') || 'Misafir').trim().slice(0, 24) || 'Misafir';
+    myName = (prompt(I18N.T('Odada görünecek adın?')) || I18N.T('Misafir')).trim().slice(0, 24) || I18N.T('Misafir');
     localStorage.setItem('w2g-name', myName);
   }
   const prefKey = (k) => `w2g-${roomId}-${k}`;
@@ -101,12 +101,13 @@
   // ------------------------------------------------------------------ bildirimler
   const IMPORTANT = new Set(['success', 'warn', 'error']);
   let unreadLog = 0, unreadChat = 0;
-  function toast(level, title, detail) {
+  function toast(level, title, detail, raw = false) {
     if (prefs.toasts === 'none') return;
     if (level === 'debug') return;
     if (prefs.toasts === 'important' && !IMPORTANT.has(level)) return;
     const el = document.createElement('div');
     el.className = `toast lv-${level}`;
+    if (raw) el.setAttribute('translate', 'no'); // sohbet mesajı: kullanıcı yazısı çevrilmez
     el.innerHTML = `<div><div>${esc(title)}</div>${detail ? `<div class="d">${esc(detail)}</div>` : ''}</div>`;
     const box = $('toasts');
     box.prepend(el);
@@ -115,7 +116,7 @@
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, life);
     el.onclick = () => el.remove();
     if (prefs.desktop && document.hidden && IMPORTANT.has(level) && 'Notification' in window && Notification.permission === 'granted') {
-      try { new Notification(`ReisubW2G: ${title}`, { body: detail || '', tag: 'w2g' }); } catch {}
+      try { new Notification(`ReisubW2G: ${raw ? title : I18N.T(title)}`, { body: (raw ? detail : I18N.T(detail || '')) || '', tag: 'w2g' }); } catch {}
     }
   }
   // Sohbette gösterilecek oda olayları
@@ -124,7 +125,7 @@
     const el = document.createElement('div');
     el.className = `item lv-${item.level}`;
     el.dataset.level = item.level;
-    el.innerHTML = `<div><b>${esc(item.title)}</b><span class="t">${new Date(item.ts).toLocaleTimeString('tr-TR')}</span>${item.detail ? `<div class="d">${esc(item.detail)}</div>` : ''}</div>`;
+    el.innerHTML = `<div><b>${esc(item.title)}</b><span class="t">${new Date(item.ts).toLocaleTimeString(I18N.locale)}</span>${item.detail ? `<div class="d">${esc(item.detail)}</div>` : ''}</div>`;
     if (item.level === 'debug' && !$('showDebug').checked) el.classList.add('hidden');
     const list = $('logList');
     list.prepend(el);
@@ -269,7 +270,7 @@
       await navigator.clipboard.writeText(link);
       localNotify('success', 'Davet bağlantısı kopyalandı', 'Bağlantıyı alan herkes şifresiz odaya girebilir');
     } catch {
-      prompt('Davet bağlantısı (kopyala)', link);
+      prompt(I18N.T('Davet bağlantısı (kopyala)'), link);
     }
   };
   $('extLink').onclick = async () => {
@@ -284,7 +285,7 @@
       await navigator.clipboard.writeText(u.href);
       localNotify('success', 'Eklenti bağlantısı kopyalandı', 'Eklenti penceresine yapıştır');
     } catch {
-      prompt('Eklenti bağlantısı (kopyala)', u.href);
+      prompt(I18N.T('Eklenti bağlantısı (kopyala)'), u.href);
     }
   };
   function renderRole() {
@@ -339,7 +340,7 @@
     st.className = `status ${c.status === 'selected' ? 'done' : c.status === 'closed' ? 'off' : ''}`;
     const MODE = { xvfb: 'gerçek pencere, sanal ekran', headful: 'görünür pencere', headless: 'başsız', extension: 'eklenti ile' };
     $('captureCard').classList.toggle('remote', c.mode === 'extension');
-    $('capTitle').textContent = [c.title || hostOf(c.url), c.browser && `${c.browser} (${MODE[c.mode] || ''})`].filter(Boolean).join(', ');
+    $('capTitle').textContent = [c.title || hostOf(c.url), c.browser && `${I18N.T(c.browser)} (${I18N.T(MODE[c.mode] || '')})`].filter(Boolean).join(' · ');
     const off = !isAdmin() || c.status === 'closed';
     $('capTools').querySelectorAll('button, input').forEach((b) => (b.disabled = off));
     if (c.status === 'closed') {
@@ -362,7 +363,7 @@
             return `<div class="cand ${sel ? 'sel' : ''}">
               <span class="ct">${kind}${x.inline ? ' <span class="tag">gizli</span>' : ''}${x.strong ? ' <span class="tag host">uygun</span>' : ''}</span>
               ${sel ? '<span class="tag host">Seçili</span>' : isAdmin() ? `<button class="btn ghost sm" data-cand="${x.id}">Bunu oynat</button>` : '<span></span>'}
-              <span class="ci">${esc(info.join(', '))}${x.note ? ` <span style="color:var(--warn)">${esc(x.note)}</span>` : ''}</span>
+              <span class="ci">${esc(info.join(' · '))}${x.note ? ` <span style="color:var(--warn)">${esc(x.note)}</span>` : ''}</span>
               <span class="cu">${esc(x.url)}</span></div>`;
           })
           .join('')
@@ -973,7 +974,7 @@
       osBusy = false;
     }
   };
-  const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} B` : String(n || 0));
+  const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)} ${I18N.lang === 'en' ? 'K' : 'B'}` : String(n || 0));
   const osInRoom = (fid) => room.source?.subtitles.find((s) => s.osFileId === fid);
   function osRenderResults() {
     $('osRes').innerHTML = osResults
@@ -987,7 +988,7 @@
           a.hearing_impaired ? '<span class="ostag dim" title="İşitme engelliler için">İE</span>' : '',
           a.ai_translated || a.machine_translated ? '<span class="ostag dim" title="Makine çevirisi">çeviri</span>' : '',
         ].join('');
-        return `<button type="button" class="ositem" role="listitem" data-i="${i}"><span class="osrel">${esc(a.release || f.file_name || 'Adsız')}</span><span class="osmeta"><b class="oslang">${esc((a.language || '?').toUpperCase())}</b><span>↓ ${fmtCount(a.download_count)}</span>${what ? `<span class="oswhat">${esc(what)}</span>` : ''}${tags}</span></button>`;
+        return `<button type="button" class="ositem" role="listitem" data-i="${i}"><span class="osrel" translate="no">${esc(a.release || f.file_name || 'Adsız')}</span><span class="osmeta"><b class="oslang">${esc((a.language || '?').toUpperCase())}</b><span>↓ ${fmtCount(a.download_count)}</span>${what ? `<span class="oswhat">${esc(what)}</span>` : ''}${tags}</span></button>`;
       })
       .join('');
   }
@@ -1081,6 +1082,7 @@
     applyTrackPrefs();
     localNotify('info', prefs.followHost ? 'Oda ses/altyazı ayarları uygulanıyor' : 'Kendi ses ve altyazı seçimin geçerli', prefs.followHost ? describeDefaults() : '');
   };
+  for (const k of Object.keys(AV_SEL)) $(AV_SEL[k]).addEventListener('change', () => onAvChange(k));
   $('avBtn').onclick = (e) => { e.stopPropagation(); $('qMenu').classList.add('hidden'); avPick(null); $('avMenu').classList.toggle('hidden'); renderAvMenu(); };
   document.addEventListener('click', (e) => {
     if (!$('avMenu').contains(e.target) && !$('avBtn').contains(e.target)) $('avMenu').classList.add('hidden');
@@ -1267,7 +1269,7 @@
     $('npTitle').textContent = src.title || hostOf(src.url) || 'Video';
     const s = room.state;
     const phase = { preparing: 'Herkes hazırlanıyor', playing: 'Oynatılıyor', paused: 'Duraklatıldı', ended: 'Bitti', idle: 'Hazır' }[s.phase] || '';
-    $('npSub').textContent = `${phase}${s.reason && s.phase !== 'playing' ? `, ${s.reason}` : ''}. Kaynak: ${hostOf(src.url)}`;
+    $('npSub').textContent = `${phase}${s.reason && s.phase !== 'playing' ? ` · ${s.reason}` : ''} · Kaynak: ${hostOf(src.url)}`;
     const lvl = hls?.levels?.[hls.currentLevel];
     const mine = lvl ? `${lvl.height}p` : video.videoHeight ? `${video.videoHeight}p` : '…';
     const drift = Math.abs(Math.round(lastDrift * 1000));
@@ -1563,7 +1565,7 @@
         const state = !st ? 'Bağlanıyor' : st.error ? `Hata: ${st.error}` : st.stalledMs > 500 ? 'Arabelleğe alıyor' : st.paused ? 'Duraklatıldı' : 'İzliyor';
         const rows = st
           ? [
-              ['Görüntü', st.level ? `${st.level}${st.autoLevel ? ', otomatik' : ''}` : '—'],
+              ['Görüntü', st.level ? `${st.level}${st.autoLevel ? ' · otomatik' : ''}` : '—'],
               ['Tampon', `${ahead.toFixed(1)} sn`],
               ['Senkron', `${st.drift ?? 0} ms`],
               ['Gecikme', `${st.rtt ?? '?'} ms`],
@@ -1573,7 +1575,7 @@
             ].filter(Boolean)
           : [];
         return `<div class="member">${avatar(m.name)}
-          <div><div class="name">${esc(m.name)}${m.isHost ? '<span class="tag host">Kurucu</span>' : ''}${m.id === me?.id ? '<span class="tag">Sen</span>' : ''}${st && !st.followHost ? '<span class="tag">kendi ayarı</span>' : ''}${st?.muted ? '<span class="tag">sessiz</span>' : ''}</div>
+          <div><div class="name"><span translate="no">${esc(m.name)}</span>${m.isHost ? '<span class="tag host">Kurucu</span>' : ''}${m.id === me?.id ? '<span class="tag">Sen</span>' : ''}${st && !st.followHost ? '<span class="tag">kendi ayarı</span>' : ''}${st?.muted ? '<span class="tag">sessiz</span>' : ''}</div>
           <div class="state">${esc(state)}</div>
           ${rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
           <div class="bar"><div style="width:${Math.min(100, (ahead / ready) * 100)}%;background:${ahead >= ready ? 'var(--mint)' : 'var(--accent)'}"></div></div></div></div>`;
@@ -1592,7 +1594,7 @@
     $('statsPane').innerHTML = `
       <section><h3>Sunucu tamponu</h3>
         <div class="meter"><div style="width:${pct}%"></div></div>
-        ${dl([['Dolu', `${mb(c.bytes)} / ${mb(c.maxBytes)}`], ['Parça', `${c.entries}, ${c.inflight} iniyor`], ['İsabet / ıska', `${c.hits} / ${c.misses}`], ['Atılan', c.evictions], ['Odaya gönderilen', mb(stats.served)]])}
+        ${dl([['Dolu', `${mb(c.bytes)} / ${mb(c.maxBytes)}`], ['Parça', `${c.entries} · ${c.inflight} iniyor`], ['İsabet / ıska', `${c.hits} / ${c.misses}`], ['Atılan', c.evictions], ['Odaya gönderilen', mb(stats.served)]])}
         ${pf ? `<h3>Ön-yükleme</h3>${dl([
           ['Durum', pf.done ? 'Sona kadar hazır' : pf.budgetFull ? 'Tampon dolu, izledikçe ilerliyor' : pf.running ? 'İndiriliyor' : 'Beklemede'],
           ['Oda konumu', fmt(pf.position)], ['İleride hazır', `${fmt(pf.aheadSec)} (${mb(pf.aheadBytes)})`],
@@ -1607,11 +1609,11 @@
         ])}` : ''}
         <h3>Kaynak sunucu</h3>${dl([['İstek', up.requests], ['İndirilen', mb(up.bytes)], ['Hata', up.errors], up.lastError ? ['Son hata', esc(up.lastError)] : null])}
         <h3>Bu cihaz</h3>${dl([
-          ['Görüntü', `${lvl ? lvl.height + 'p' : video.videoHeight ? video.videoHeight + 'p' : '—'}${hls?.autoLevelEnabled ? ', otomatik' : ''}`],
-          ['Tampon', `${bufferedAhead().toFixed(1)} sn, hedef ${prefs.clientBuf} sn`],
+          ['Görüntü', `${lvl ? lvl.height + 'p' : video.videoHeight ? video.videoHeight + 'p' : '—'}${hls?.autoLevelEnabled ? ' · otomatik' : ''}`],
+          ['Tampon', `${bufferedAhead().toFixed(1)} sn · hedef ${prefs.clientBuf} sn`],
           ['Bant tahmini', hls ? `${(hls.bandwidthEstimate / 1e6).toFixed(1)} Mbit/s` : '—'],
-          ['Senkron', `${Math.round(lastDrift * 1000)} ms, hız ×${video.playbackRate.toFixed(2)}`],
-          ['Saat farkı', `${Math.round(clock.offset)} ms, gecikme ${clock.rtt} ms`],
+          ['Senkron', `${Math.round(lastDrift * 1000)} ms · hız ×${video.playbackRate.toFixed(2)}`],
+          ['Saat farkı', `${Math.round(clock.offset)} ms · gecikme ${clock.rtt} ms`],
           ['Düşen kare', `${q.droppedVideoFrames ?? '—'} / ${q.totalVideoFrames ?? '—'}`],
         ])}
       </section>`;
@@ -1640,16 +1642,16 @@
       lastChatTs = c.ts;
       const el = document.createElement('div');
       el.className = `msg${cont ? ' cont' : ''}${c.name === myName ? ' mine' : ''}`;
-      const time = new Date(c.ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
-      el.innerHTML = `${avatar(c.name)}<div>${cont ? '' : `<div class="who"><b style="color:${colorFor(c.name)}">${esc(c.name)}</b><time>${time}</time></div>`}<div class="txt">${esc(c.text)}</div></div>`;
+      const time = new Date(c.ts).toLocaleTimeString(I18N.locale, { hour: '2-digit', minute: '2-digit' });
+      el.innerHTML = `${avatar(c.name)}<div>${cont ? '' : `<div class="who"><b translate="no" style="color:${colorFor(c.name)}">${esc(c.name)}</b><time>${time}</time></div>`}<div class="txt" translate="no">${esc(c.text)}</div></div>`;
       $('chatList').appendChild(el);
     });
-    if (!silent) fsChatPush(`<b style="color:${colorFor(c.name)}">${esc(c.name)}</b> ${esc(c.text)}`, c.name === myName ? 'mine' : '');
+    if (!silent) fsChatPush(`<span translate="no"><b style="color:${colorFor(c.name)}">${esc(c.name)}</b> ${esc(c.text)}</span>`, c.name === myName ? 'mine' : '');
     if (!silent && currentTab !== 'chat') {
       unreadChat++;
       $('chatCnt').textContent = unreadChat;
       $('chatCnt').classList.remove('hidden');
-      toast('info', c.name, c.text);
+      toast('info', c.name, c.text, true);
     }
   }
   function addSys(item, silent) {
@@ -1657,13 +1659,13 @@
     stickToBottom(() => {
       $('chatList').querySelector('.chatempty')?.remove();
       lastChatAuthor = null;
-      const time = new Date(item.ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+      const time = new Date(item.ts).toLocaleTimeString(I18N.locale, { hour: '2-digit', minute: '2-digit' });
       const el = document.createElement('div');
       el.className = 'sysmsg';
       el.innerHTML = `<b>${esc(title)}</b>${item.detail ? `, ${esc(item.detail)}` : ''} <span>${time}</span>`;
       $('chatList').appendChild(el);
     });
-    if (!silent) fsChatPush(`${esc(title)}${item.detail ? `, ${esc(item.detail)}` : ''}`, 'sys');
+    if (!silent) fsChatPush(`<span>${esc(title)}</span>${item.detail ? `<span>, ${esc(item.detail)}</span>` : ''}`, 'sys');
   }
   $('chatForm').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1681,6 +1683,7 @@
     $('setStall').checked = !!s.pauseOnStall;
     $('setName').value = myName;
     $('setToasts').value = prefs.toasts;
+    $('setLang').value = I18N.lang;
     $('setDesktop').checked = prefs.desktop;
     $('setClientBuf').value = prefs.clientBuf;
     $('setAmbient').value = prefs.ambient;
@@ -1695,6 +1698,7 @@
     ws?.close(); // yeniden bağlanınca yeni adla katılır
   };
   $('setToasts').onchange = (e) => { prefs.toasts = e.target.value; savePrefs(); };
+  $('setLang').onchange = (e) => I18N.setLang(e.target.value);
   $('setDesktop').onchange = async (e) => {
     prefs.desktop = e.target.checked;
     if (prefs.desktop && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
