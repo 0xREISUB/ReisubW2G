@@ -59,7 +59,8 @@
           "browsingActivity",
           "websiteContent"
         ]
-      }
+      },
+      "update_url": "https://w2g.reisub.xyz/ext/firefox-updates.json"
     }
   }
 }

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +43,26 @@ app.post('/api/rooms/:id/extension', (req, res) => {
   room.loadFromExtension({ pageUrl, title, items: items.slice(0, 40), prefer });
   res.json({ ok: true });
 });
+// Firefox/Zen: imzalı .xpi'ler releases/firefox/ altında. Giriş gerekmez (Firefox güncellemeyi
+// çerezsiz sorar; eklentinin kodu zaten açık kaynak).
+const XPI_DIR = path.join(ROOT, 'releases/firefox');
+const XPI_RE = /^w2g-eklenti-(\d+(?:\.\d+)*)\.xpi$/;
+const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+const xpis = () => { try { return fs.readdirSync(XPI_DIR).map((f) => XPI_RE.exec(f)).filter(Boolean).map((m) => ({ file: m[0], version: m[1] })).sort((a, b) => verCmp(a.version, b.version)); } catch { return []; } };
+app.get('/ext/firefox-updates.json', (req, res) => {
+  const base = `${req.protocol}://${req.get('host')}/ext/`;
+  res.json({ addons: { 'w2g-capture@reisub.xyz': { updates: xpis().map((x) => ({ version: x.version, update_link: base + x.file })) } } });
+});
+app.get('/ext/latest.xpi', (req, res) => {
+  const last = xpis().at(-1);
+  if (!last) return res.status(404).send('Firefox için imzalı eklenti henüz yok');
+  res.redirect(`/ext/${last.file}`);
+});
+app.get('/ext/:file', (req, res) => {
+  if (!XPI_RE.test(req.params.file)) return res.status(404).end();
+  res.type('application/x-xpinstall').sendFile(path.join(XPI_DIR, req.params.file), (e) => e && !res.headersSent && res.status(404).end());
+});
+
 let extZip = null;
 app.get('/w2g-eklenti.zip', (req, res) => {
   extZip ||= zipDir(path.join(ROOT, 'extension'), 'w2g-eklenti/');

@@ -1698,6 +1698,10 @@
     ws?.close(); // yeniden bağlanınca yeni adla katılır
   };
   $('setToasts').onchange = (e) => { prefs.toasts = e.target.value; savePrefs(); };
+  // Firefox/Zen için imzalı eklenti yayınlandıysa kalıcı kurulum bağlantısını göster
+  fetch('/ext/firefox-updates.json').then((r) => r.json()).then((j) => {
+    if (Object.values(j.addons || {})[0]?.updates?.length) $('xpiRow').classList.remove('hidden');
+  }).catch(() => {});
   $('setLang').onchange = (e) => I18N.setLang(e.target.value);
   $('setDesktop').onchange = async (e) => {
     prefs.desktop = e.target.checked;

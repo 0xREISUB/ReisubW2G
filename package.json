@@ -11,7 +11,8 @@
     "testmedia": "bash scripts/make-test-media.sh",
     "testsite": "node scripts/test-site.js",
     "demomedia": "bash scripts/make-demo-media.sh",
-    "screenshots": "node scripts/screenshots.js"
+    "screenshots": "node scripts/screenshots.js",
+    "ext:pack": "node scripts/pack-extension.js"
   },
   "license": "MIT",
   "dependencies": {

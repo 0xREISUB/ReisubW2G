@@ -85,7 +85,7 @@ export function mountAuth(app) {
       return res.redirect(u.pathname + u.search);
     }
     if (isAuthed(req)) return next();
-    if (req.path === '/login' || req.path.startsWith('/css/') || req.path.startsWith('/fonts/')) return next();
+    if (req.path === '/login' || req.path.startsWith('/css/') || req.path.startsWith('/fonts/') || req.path.startsWith('/ext/')) return next();
     const isPage = req.method === 'GET' && !/^\/(api|hls|file|subs|vendor|js)\//.test(req.path);
     if (isPage) return res.redirect(`/login?next=${encodeURIComponent(req.originalUrl)}`);
     res.status(401).json({ error: 'Giriş gerekli' });
