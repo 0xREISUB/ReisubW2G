@@ -724,7 +724,7 @@
   $('pickBack').onclick = (e) => { e.stopPropagation(); avPick(null); };
 
   // ---- Altyazı görünümü: kişiye özel; yazı ve kenar rengi, yazı tipi, arka plan kutusu ----
-  const SUB_DEF = { color: '#ffffff', color2: '#bfe6ff', font: 'site', weight: '500', edge: 'shadow', edgeColor: '#000000', edgeWidth: 2, bg: 'box', bgColor: '#000000', bgAlpha: 62 };
+  const SUB_DEF = { color: '#ffffff', color2: '#bfe6ff', font: 'site', weight: '500', edge: 'shadow', edgeColor: '#000000', edgeWidth: 2, bg: 'box', bgColor: '#000000', bgAlpha: 62, pos: 10 };
   const SUB_SW = {
     color: ['#ffffff', '#fff1a8', '#ffd84d', '#bfe6ff', '#b9f2cf', '#ffc6e3'],
     color2: ['#bfe6ff', '#ffffff', '#fff1a8', '#b9f2cf', '#ffc6e3', '#c9c3ff'],
@@ -759,6 +759,7 @@
       el.style.setProperty('--sub-font', SUB_FONTS[st.font] || 'inherit');
       el.style.setProperty('--sub-shadow', subShadow(st));
       el.style.setProperty('--sub-bg', st.bg === 'box' ? rgbA(st.bgColor, st.bgAlpha / 100) : 'transparent');
+      el.style.setProperty('--sub-pos', `${Number(st.pos) || 0}%`);
     }
   }
   function renderSubStyle() {
@@ -779,6 +780,8 @@
     document.querySelectorAll('#avStyle [data-when]').forEach((el) => el.classList.toggle('hidden', !show[el.dataset.when]));
     $('edgeWidth').value = st.edgeWidth;
     $('edgeVal').textContent = `${Number(st.edgeWidth).toFixed(1)} px`;
+    $('subPos').value = st.pos;
+    $('posVal').textContent = st.pos ? `alttan %${st.pos}` : 'en altta';
     $('bgAlpha').value = st.bgAlpha;
     $('bgVal').textContent = `%${st.bgAlpha}`;
   }
@@ -802,6 +805,7 @@
       return setSubStyle({ [t.closest('.swatches').dataset.k]: t.value }, false);
     }
     if (t.id === 'edgeWidth') { setSubStyle({ edgeWidth: Number(t.value) }, false); $('edgeVal').textContent = `${Number(t.value).toFixed(1)} px`; }
+    if (t.id === 'subPos') { setSubStyle({ pos: Number(t.value) }, false); $('posVal').textContent = Number(t.value) ? `alttan %${t.value}` : 'en altta'; wake(); }
     if (t.id === 'bgAlpha') { setSubStyle({ bgAlpha: Number(t.value) }, false); $('bgVal').textContent = `%${t.value}`; }
   });
   $('avStyle').addEventListener('change', (e) => { if (e.target.type === 'color') renderSubStyle(); });

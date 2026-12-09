@@ -148,8 +148,9 @@ body.noscroll { overflow: hidden; }
 .empty h2 { margin: 0; font-size: clamp(28px, 4vw, 48px); }
 .empty p { margin: 0 0 8px; color: var(--mist); max-width: 42ch; }
 
-.subs { position: absolute; left: 0; right: 0; bottom: 78px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; padding: 0 6%; transition: bottom .2s; --subsize: 26px; }
-.player.idle .subs { bottom: 28px; }
+/* --sub-pos: oynatıcı yüksekliğinin yüzdesi; kontroller görünürken altyazı onların üstünde kalır */
+.subs { position: absolute; left: 0; right: 0; bottom: max(78px, var(--sub-pos, 10%)); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; padding: 0 6%; transition: bottom .2s; --subsize: 26px; }
+.player.idle .subs { bottom: max(16px, var(--sub-pos, 10%)); }
 .subs .cue { background: var(--sub-bg, rgb(0 0 0 / .62)); color: var(--sub-color, #fff); padding: 2px 10px; border-radius: 5px; text-align: center; white-space: pre-line; line-height: 1.25; font-family: var(--sub-font, inherit); font-size: calc(var(--subsize) * var(--subscale, 1)); font-weight: var(--sub-weight, 500); text-shadow: var(--sub-shadow, 0 1px 2px #000); }
 .subs .sub2 .cue { color: var(--sub2-color, #bfe6ff); font-size: calc(var(--subsize) * var(--subscale, 1) * .8); }
 .player:fullscreen .subs, .player.fs .subs { --subscale: 1.35; }
@@ -509,7 +510,7 @@ dialog::backdrop { background: rgb(6 8 14 / .42); -webkit-backdrop-filter: blur(
 .avstyle .pickhead h3 { flex: 1; }
 .subprev { position: relative; height: 112px; border-radius: 14px; overflow: hidden; flex: none;
   background: linear-gradient(135deg, #e9e2c9 0 18%, #6f8fb3 18% 42%, #f4f4f4 42% 58%, #2d3b2a 58% 80%, #c9573c 80%); }
-.subprev #subPrev { position: absolute; inset: auto 0 10px; bottom: 10px; --subsize: 15px; --subscale: 1; padding: 0 8px; transition: none; }
+.subprev #subPrev { position: absolute; left: 0; right: 0; bottom: max(6px, var(--sub-pos, 10%)); --subsize: 15px; --subscale: 1; padding: 0 8px; transition: none; }
 .srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
 .slabel { color: var(--mist); font-size: 12.5px; white-space: nowrap; }
 .swatches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
@@ -644,8 +645,8 @@ dialog::backdrop { background: rgb(6 8 14 / .42); -webkit-backdrop-filter: blur(
   .qauto { display: none; }
   .bigplay { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
   .bigplay svg { width: 20px; height: 20px; }
-  .subs { --subscale: .58; bottom: 60px; padding: 0 4%; }
-  .player.idle .subs { bottom: 10px; }
+  .subs { --subscale: .58; bottom: max(60px, var(--sub-pos, 10%)); padding: 0 4%; }
+  .player.idle .subs { bottom: max(8px, var(--sub-pos, 10%)); }
   .subs .cue { padding: 1px 7px; border-radius: 4px; }
   .empty { gap: 6px; padding: 16px; }
   .empty h2 { font-size: 24px; }
