@@ -5,6 +5,12 @@ const SKIP_EXT = /\.(ts|m4s|aac|m4a|mp3|jpg|jpeg|png|gif|webp|svg|css|js|woff2?|
 const DROP_HDR = /^(sec-|accept-encoding$|range$|host$|connection$|if-|priority$|upgrade-insecure-requests$|content-length$)/i;
 const CF_COOKIE = /^(cf_clearance|__cf_bm|cf_chl_[\w-]*|__cflb|_cfuvid)$/i;
 
+// Chrome Cookie/Referer başlıklarını yalnızca 'extraHeaders' ile verir; Firefox bu seçeneği tanımaz
+// (verirsek dinleyici hiç kurulmaz) ama başlıkları zaten verir.
+const IS_FIREFOX = typeof browser !== 'undefined' && !!browser.runtime?.getBrowserInfo;
+const opt = (o) => (IS_FIREFOX ? o : [...o, 'extraHeaders']);
+const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+
 const pending = new Map(); // requestId -> { headers }
 const byUrl = new Map(); // url -> headers (hook ile bulunanlar için)
 
@@ -65,7 +71,7 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     if (byUrl.size > 400) byUrl.delete(byUrl.keys().next().value);
   },
   { urls: ['<all_urls>'] },
-  ['requestHeaders', 'extraHeaders'],
+  opt(['requestHeaders']),
 );
 
 chrome.webRequest.onHeadersReceived.addListener(
@@ -88,11 +94,12 @@ chrome.webRequest.onHeadersReceived.addListener(
     // Küçük mp4 parçaları (HLS segmenti, reklam) listeye girmesin
     if (kind === 'file' && d.type !== 'media' && size && size < 5e6) return;
     if (kind === 'file' && d.type !== 'media' && !size) return;
-    if (!headers.referer && d.initiator) headers.referer = d.initiator + '/';
+    const init = d.initiator || originOf(d.documentUrl || d.originUrl); // Chrome: initiator, Firefox: documentUrl
+    if (!headers.referer && init && init !== 'null') headers.referer = init + '/';
     addItem(d.tabId, { kind, url: d.url, headers, size, frame: d.frameId === 0 ? 'top' : 'iframe' });
   },
   { urls: ['<all_urls>'] },
-  ['responseHeaders', 'extraHeaders'],
+  opt(['responseHeaders']),
 );
 
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(`tab:${tabId}`));

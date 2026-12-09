@@ -92,10 +92,13 @@ Needs Node 20+ and Google Chrome (otherwise Playwright Chromium or `CHROME_PATH`
 ## Sites that ask for verification
 
 The server's browser is automated, so Cloudflare Turnstile and similar checks keep it out, and they
-are never bypassed. For those sites, use the Chrome extension in `extension/`:
+are never bypassed. For those sites, use the browser extension in `extension/` (Chrome, Edge, Brave,
+Firefox 128+ and Zen, from the same folder):
 
 1. In the room: **Add video → Send it from your own browser → Download the extension**.
-2. `chrome://extensions` → Developer mode → Load unpacked → the unzipped folder.
+2. Chrome: `chrome://extensions` → Developer mode → Load unpacked → the unzipped folder.
+   Firefox/Zen: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `manifest.json`
+   (removed when the browser closes; a permanent install needs the add-on signed on addons.mozilla.org).
 3. **Copy extension link** and paste it into the extension popup (once per room).
 4. Open the page in your own Chrome, pass the check yourself, start the video, then press
    **Send to room** in the extension.
@@ -115,7 +118,7 @@ src/cache.js      Byte-limited cache that evicts by playback position
 src/playlist.js   m3u8 parsing and rewriting
 src/subtitles.js  VTT/SRT/ASS conversion, language detection
 src/auth.js       ACCESS_KEY, invite links, extension header
-extension/        Chrome extension (MV3)
+extension/        Browser extension (MV3, Chrome and Firefox)
 public/           Web client (hls.js, custom controls, subtitle renderer, i18n)
 ```
 

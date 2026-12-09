@@ -123,6 +123,11 @@ $('list').addEventListener('click', (e) => {
   if (id) send(state.items.find((i) => i.id === id));
 });
 
+// Firefox (MV3) site erişimini kullanıcı onayına bırakabilir: izin yoksa iste
+const ALL = { origins: ['<all_urls>'] };
+chrome.permissions.contains(ALL).then((ok) => $('perm').classList.toggle('hidden', ok)).catch(() => {});
+$('permBtn').onclick = () => chrome.permissions.request(ALL).then((ok) => ok && $('perm').classList.add('hidden')).catch(() => {});
+
 chrome.storage.local.get('conn').then((r) => {
   conn = r.conn || null;
   conn ? showMain() : showSetup();

@@ -116,12 +116,15 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
 ## Kendi tarayıcınla gönderme (ReisubW2G eklentisi)
 
 Sunucudaki Chrome otomasyonla yönetildiği için Cloudflare Turnstile gibi doğrulamalar onu içeri almaz
-(kutuya uzaktan sen tıklasan da). Bu sitelerde `extension/` klasöründeki Chrome eklentisi kullanılır:
+(kutuya uzaktan sen tıklasan da). Bu sitelerde `extension/` klasöründeki tarayıcı eklentisi kullanılır (aynı klasör Chrome, Edge,
+Brave, Firefox 128+ ve Zen'de çalışır):
 
 1. Odada **Video ekle → Kendi tarayıcınla gönder → Eklentiyi indir** (`/w2g-eklenti.zip`).
-2. `chrome://extensions` → Geliştirici modu → Paketlenmemiş öğe yükle → çıkarılan klasör.
+2. Chrome: `chrome://extensions` → Geliştirici modu → Paketlenmemiş öğe yükle → çıkarılan klasör.
+   Firefox/Zen: `about:debugging#/runtime/this-firefox` → Geçici eklenti yükle → `manifest.json`
+   (tarayıcı kapanınca kalkar; kalıcı kurulum için eklentinin addons.mozilla.org'da imzalanması gerekir).
 3. **Eklenti bağlantısını kopyala** (anahtar + kurucu jetonu) ve eklenti penceresine yapıştır.
-4. Sayfayı kendi Chrome'unda aç, doğrulamayı kendin geç, videoyu başlat, eklentide **Odaya gönder**.
+4. Sayfayı kendi tarayıcında aç, doğrulamayı kendin geç, videoyu başlat, eklentide **Odaya gönder**.
 
 Eklenti ağdaki m3u8/mp4/vtt isteklerini (başlıklarıyla), bellekte üretilen (blob) ve uzantısız
 playlistleri görür; `POST /api/rooms/:oda/extension` ile sunucuya yollar. Sunucu adayları her zamanki gibi
@@ -136,7 +139,7 @@ src/server.js     Express + WebSocket, proxy uçları
 src/room.js       Oda durumu, senkron, hazır-bekleme, bildirim yayını
 src/capture.js    Playwright ile kaynak yakalama, uzaktan görünüm, eklentiden gelen adaylar
 src/auth.js       ACCESS_KEY şifresi, davet bağlantısı, eklenti başlığı (x-w2g-key)
-extension/        Chrome eklentisi (MV3): kendi tarayıcından medya linki gönderme
+extension/        Tarayıcı eklentisi (MV3, Chrome ve Firefox): kendi tarayıcından medya linki gönderme
 src/source.js     HLS/MP4 proxy, önbellek, ön-yükleme, altyazı birleştirme
 src/cache.js      Bayt sınırlı, oynatma konumuna göre tahliye eden önbellek
 src/playlist.js   m3u8 ayrıştırma / yeniden yazma

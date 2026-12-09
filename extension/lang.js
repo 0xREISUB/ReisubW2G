@@ -7,6 +7,7 @@ const EN = {
   'Bağlanamadı': 'Could not connect',
   'Kontrol ediliyor…': 'Checking…',
   'Bağlan': 'Connect',
+  'Sitelere erişim izni ver': 'Allow access to sites',
   'Odayı değiştir': 'Change room',
   'Odaya gönder': 'Send to room',
   'Odaya gönder ({a})': 'Send to room ({a})',
@@ -33,6 +34,7 @@ const EN = {
 const EN_HTML = {
   setupHelp: 'In the room, press <b>Copy extension link</b> under <b>Add video → Send it from your own browser</b> and paste it here.',
   empty: 'No video seen in this tab yet. Start the video on the page (pass any check yourself), then open this popup again.',
+  permHelp: 'Firefox has not yet allowed this extension to see video requests on sites. Without it, no video will be listed.',
   pickHelp: 'The server picks the longest, highest-resolution one of what you send. For a specific video press <b>Send this</b> next to it.',
 };
 function T(s, ...args) {

@@ -630,7 +630,7 @@
 
   // Bütün öğe çevirileri (cümle içinde biçimlendirme olan yerler)
   const HTML_EN = {
-    extStep2: 'In Chrome open <code>chrome://extensions</code>, turn on <b>Developer mode</b> (top right) and choose the folder with <b>Load unpacked</b>.',
+    extStep2: '<b>Chrome, Edge, Brave:</b> open <code>chrome://extensions</code>, turn on <b>Developer mode</b> (top right) and choose the folder with <b>Load unpacked</b>.<br><b>Firefox, Zen:</b> open <code>about:debugging#/runtime/this-firefox</code>, choose <b>Load Temporary Add-on</b> and pick <code>manifest.json</code> in the folder. It is removed when the browser closes.',
     extStep4: 'Open the movie page, start the video, click the extension icon and press <b>Send to room</b>.',
   };
 
