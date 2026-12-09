@@ -709,16 +709,105 @@
     const back = avKind;
     avKind = kind;
     $('avMain').classList.toggle('hidden', !!kind);
-    $('avPick').classList.toggle('hidden', !kind || kind === 'os');
-    $('avOs').classList.toggle('hidden', kind !== 'os');
+    const views = { os: 'avOs', style: 'avStyle' };
+    $('avPick').classList.toggle('hidden', !kind || kind in views);
+    for (const [k, id] of Object.entries(views)) $(id).classList.toggle('hidden', kind !== k);
     $('avMenu').classList.toggle('picking', !!kind);
-    if (!kind) return back && (back === 'os' ? $('osOpen') : document.querySelector(`.pick[data-kind="${back}"]`))?.focus({ preventScroll: true });
+    if (!kind) return back && (back in views ? $(back + 'Open') : document.querySelector(`.pick[data-kind="${back}"]`))?.focus({ preventScroll: true });
     if (kind === 'os') return osShow();
+    if (kind === 'style') return renderSubStyle();
     $('pickTitle').textContent = AV_TITLE[kind];
     avWheel.render(avOpts[kind], $(AV_SEL[kind]).value);
   }
   document.querySelectorAll('.pick[data-kind]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); avPick(b.dataset.kind); }));
   $('pickBack').onclick = (e) => { e.stopPropagation(); avPick(null); };
+
+  // ---- Altyazı görünümü: kişiye özel; yazı ve kenar rengi, yazı tipi, arka plan kutusu ----
+  const SUB_DEF = { color: '#ffffff', color2: '#bfe6ff', font: 'site', weight: '500', edge: 'shadow', edgeColor: '#000000', edgeWidth: 2, bg: 'box', bgColor: '#000000', bgAlpha: 62 };
+  const SUB_SW = {
+    color: ['#ffffff', '#fff1a8', '#ffd84d', '#bfe6ff', '#b9f2cf', '#ffc6e3'],
+    color2: ['#bfe6ff', '#ffffff', '#fff1a8', '#b9f2cf', '#ffc6e3', '#c9c3ff'],
+    edgeColor: ['#000000', '#0c0f1f', '#3a2a10', '#ffffff'],
+    bgColor: ['#000000', '#0c0f1f', '#1d2343', '#2b2b2b', '#ffffff'],
+  };
+  const SUB_FONTS = { site: '', system: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', serif: 'Georgia, "Times New Roman", serif' };
+  let subStyle = { ...SUB_DEF };
+  try { subStyle = { ...SUB_DEF, ...JSON.parse(localStorage.getItem('w2g-substyle') || '{}') }; } catch {}
+  const rgbA = (hex, a) => {
+    const n = parseInt(String(hex).slice(1), 16) || 0;
+    return `rgb(${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255} / ${a})`;
+  };
+  function subShadow(st) {
+    if (st.edge === 'shadow') return `0 1px 2px ${rgbA(st.edgeColor, 0.95)}, 0 0 6px ${rgbA(st.edgeColor, 0.6)}`;
+    if (st.edge !== 'outline') return 'none';
+    // Her yöne sıfır bulanıklıklı gölge: tüm tarayıcılarda düzgün dış çerçeve
+    const w = Number(st.edgeWidth) || 2;
+    const out = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      out.push(`${(Math.cos(a) * w).toFixed(2)}px ${(Math.sin(a) * w).toFixed(2)}px 0 ${st.edgeColor}`);
+    }
+    return out.join(', ');
+  }
+  function applySubStyle() {
+    const st = subStyle;
+    for (const el of [$('subs'), $('subPrev')]) {
+      el.style.setProperty('--sub-color', st.color);
+      el.style.setProperty('--sub2-color', st.color2);
+      el.style.setProperty('--sub-weight', st.weight);
+      el.style.setProperty('--sub-font', SUB_FONTS[st.font] || 'inherit');
+      el.style.setProperty('--sub-shadow', subShadow(st));
+      el.style.setProperty('--sub-bg', st.bg === 'box' ? rgbA(st.bgColor, st.bgAlpha / 100) : 'transparent');
+    }
+  }
+  function renderSubStyle() {
+    const st = subStyle;
+    document.querySelectorAll('#avStyle .swatches').forEach((box) => {
+      const k = box.dataset.k;
+      const cur = String(st[k]).toLowerCase();
+      const preset = SUB_SW[k].includes(cur);
+      box.innerHTML = SUB_SW[k].map((c) => `<button type="button" class="sw${c === cur ? ' on' : ''}" data-v="${c}" style="--sw:${c}" aria-label="${c}" aria-pressed="${c === cur}"></button>`).join('')
+        + `<label class="sw custom${preset ? '' : ' on'}" title="Özel renk" style="--sw:${cur}"><input type="color" value="${cur}" aria-label="Özel renk" /></label>`;
+    });
+    document.querySelectorAll('#avStyle .segs').forEach((g) => g.querySelectorAll('button').forEach((b) => {
+      const on = String(st[g.dataset.k]) === b.dataset.v;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }));
+    const show = { edge: st.edge !== 'none', outline: st.edge === 'outline', box: st.bg === 'box' };
+    document.querySelectorAll('#avStyle [data-when]').forEach((el) => el.classList.toggle('hidden', !show[el.dataset.when]));
+    $('edgeWidth').value = st.edgeWidth;
+    $('edgeVal').textContent = `${Number(st.edgeWidth).toFixed(1)} px`;
+    $('bgAlpha').value = st.bgAlpha;
+    $('bgVal').textContent = `%${st.bgAlpha}`;
+  }
+  function setSubStyle(patch, rerender = true) {
+    subStyle = { ...subStyle, ...patch };
+    localStorage.setItem('w2g-substyle', JSON.stringify(subStyle));
+    applySubStyle();
+    if (rerender) renderSubStyle();
+  }
+  $('avStyle').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const sw = e.target.closest('.swatches button.sw');
+    if (sw) return setSubStyle({ [sw.closest('.swatches').dataset.k]: sw.dataset.v });
+    const seg = e.target.closest('.segs button');
+    if (seg) return setSubStyle({ [seg.closest('.segs').dataset.k]: seg.dataset.v });
+  });
+  $('avStyle').addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.type === 'color') {
+      t.parentElement.style.setProperty('--sw', t.value);
+      return setSubStyle({ [t.closest('.swatches').dataset.k]: t.value }, false);
+    }
+    if (t.id === 'edgeWidth') { setSubStyle({ edgeWidth: Number(t.value) }, false); $('edgeVal').textContent = `${Number(t.value).toFixed(1)} px`; }
+    if (t.id === 'bgAlpha') { setSubStyle({ bgAlpha: Number(t.value) }, false); $('bgVal').textContent = `%${t.value}`; }
+  });
+  $('avStyle').addEventListener('change', (e) => { if (e.target.type === 'color') renderSubStyle(); });
+  $('styleOpen').onclick = (e) => { e.stopPropagation(); avPick('style'); };
+  $('styleBack').onclick = (e) => { e.stopPropagation(); avPick(null); };
+  $('styleReset').onclick = (e) => { e.stopPropagation(); setSubStyle({ ...SUB_DEF }); localNotify('info', 'Altyazı görünümü sıfırlandı', ''); };
+  applySubStyle();
 
   // ---- OpenSubtitles: herkes kendi anahtarıyla, doğrudan kendi tarayıcısından arar ve indirir ----
   // İndirilen altyazı sunucu üzerinden odaya eklenir; böylece herkes listede görür ve seçebilir.

@@ -150,8 +150,8 @@ body.noscroll { overflow: hidden; }
 
 .subs { position: absolute; left: 0; right: 0; bottom: 78px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; padding: 0 6%; transition: bottom .2s; --subsize: 26px; }
 .player.idle .subs { bottom: 28px; }
-.subs .cue { background: rgb(0 0 0 / .62); padding: 2px 10px; border-radius: 5px; text-align: center; white-space: pre-line; line-height: 1.25; font-size: calc(var(--subsize) * var(--subscale, 1)); font-weight: 500; text-shadow: 0 1px 2px #000; }
-.subs .sub2 .cue { color: #bfe6ff; font-size: calc(var(--subsize) * var(--subscale, 1) * .8); }
+.subs .cue { background: var(--sub-bg, rgb(0 0 0 / .62)); color: var(--sub-color, #fff); padding: 2px 10px; border-radius: 5px; text-align: center; white-space: pre-line; line-height: 1.25; font-family: var(--sub-font, inherit); font-size: calc(var(--subsize) * var(--subscale, 1)); font-weight: var(--sub-weight, 500); text-shadow: var(--sub-shadow, 0 1px 2px #000); }
+.subs .sub2 .cue { color: var(--sub2-color, #bfe6ff); font-size: calc(var(--subsize) * var(--subscale, 1) * .8); }
 .player:fullscreen .subs, .player.fs .subs { --subscale: 1.35; }
 
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(8 10 18 / .6); backdrop-filter: blur(3px); z-index: 3; }
@@ -502,6 +502,26 @@ dialog::backdrop { background: rgb(6 8 14 / .42); -webkit-backdrop-filter: blur(
 .pickhead { display: flex; align-items: center; gap: 6px; margin: -4px 0 0 -6px; }
 .pickhead h3 { font-size: 15px; }
 .pickhead .cbtn { width: 32px; height: 32px; }
+/* altyazı görünümü */
+.avstyle { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.avstyle.hidden, .avstyle .hidden { display: none; }
+.avstyle .pickhead h3 { flex: 1; }
+.subprev { position: relative; height: 112px; border-radius: 14px; overflow: hidden; flex: none;
+  background: linear-gradient(135deg, #e9e2c9 0 18%, #6f8fb3 18% 42%, #f4f4f4 42% 58%, #2d3b2a 58% 80%, #c9573c 80%); }
+.subprev #subPrev { position: absolute; inset: auto 0 10px; bottom: 10px; --subsize: 15px; --subscale: 1; padding: 0 8px; transition: none; }
+.srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+.slabel { color: var(--mist); font-size: 12.5px; white-space: nowrap; }
+.swatches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.sw { position: relative; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid rgb(255 255 255 / .28); background: var(--sw); cursor: pointer; flex: none; }
+.sw.on { box-shadow: 0 0 0 2px var(--night), 0 0 0 4px var(--accent-hi); }
+.sw:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+.sw.custom { background: conic-gradient(from 90deg, #ff6b6b, #ffd84d, #6bff9e, #6bc8ff, #b46bff, #ff6bd0, #ff6b6b); overflow: hidden; }
+.sw.custom.on { background: radial-gradient(circle, var(--sw) 0 45%, transparent 47%), conic-gradient(from 90deg, #ff6b6b, #ffd84d, #6bff9e, #6bc8ff, #b46bff, #ff6bd0, #ff6b6b); }
+.sw.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.segs { display: inline-flex; padding: 2px; gap: 2px; border-radius: 99px; background: rgb(255 255 255 / .06); border: 1px solid rgb(255 255 255 / .1); }
+.segs button { border: 0; background: none; color: var(--mist); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; cursor: pointer; }
+.segs button.on { background: rgb(143 156 255 / .28); color: var(--text); box-shadow: inset 0 1px 0 rgb(255 255 255 / .18); }
+.segs button:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 1px; }
 .avos { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .avos.hidden, .osform.hidden, .osres.hidden { display: none; }
 .avos .pickhead h3 { flex: 1; }

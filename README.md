@@ -60,7 +60,9 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
 - **Ses ve altyazı**: Sitedeki ses parçaları (örn. Türkçe dublaj) ve altyazılar (HLS segmentli WebVTT,
   harici SRT/VTT/ASS) listelenir. **Çift altyazı** desteklenir. Kurucunun seçimleri oda varsayılanıdır
   ve izleyicilere açık gelir. İzleyici kendi seçimini yapınca kişisel moda geçer. Ses ve altyazı da
-  kalite gibi döner çarkla seçilir. Altyazı kaydırma,
+  kalite gibi döner çarkla seçilir. Altyazı görünümü kişiye özeldir: yazı ve ikinci altyazı rengi,
+  yazı tipi, kalınlık, kenar (yok, çerçeve, gölge; rengi ve kalınlığı), arka plan kutusu (rengi ve
+  opaklığı). Canlı önizlemeyle ayarlanır. Altyazı kaydırma,
   boyut ve dosya yükleme de var.
 - **OpenSubtitles**: Ses ve altyazı menüsündeki "Altyazı ara" ile aranır. Herkes kendi API anahtarını
   kullanır: anahtar yalnızca kendi tarayıcısında saklanır, arama ve indirme oradan doğrudan

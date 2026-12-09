@@ -94,6 +94,7 @@
                 <button class="pick" data-kind="audio"><span class="pk">Ses</span><span class="pv"></span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
                 <button class="pick" data-kind="sub1"><span class="pk">Altyazı</span><span class="pv"></span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
                 <button class="pick" data-kind="sub2"><span class="pk">İkinci altyazı</span><span class="pv"></span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
+                <button class="pick" id="styleOpen"><span class="pk">Görünüm</span><span class="pv">Renk, kenar, arka plan</span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
                 <button class="pick" id="osOpen"><span class="pk">Altyazı ara</span><span class="pv">OpenSubtitles</span><span class="pl"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
               </div>
               <select id="audioSel" hidden></select><select id="sub1Sel" hidden></select><select id="sub2Sel" hidden></select>
@@ -111,6 +112,20 @@
                 <div class="wheel" tabindex="0" role="listbox" aria-label="Çevirerek seç"><div class="wheeltrack"></div></div>
               </div>
               <p class="hint qfoot">Çevirip göz at, seçmek için üstüne tıkla</p>
+            </div>
+            <div class="avstyle hidden" id="avStyle">
+              <div class="pickhead"><button class="cbtn" id="styleBack" aria-label="Geri"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></svg></button><h3>Altyazı görünümü</h3><button class="oslink" id="styleReset" type="button">Sıfırla</button></div>
+              <div class="subprev" aria-hidden="true"><div class="subs" id="subPrev"><div class="sub2"><div class="cue">This is the second subtitle</div></div><div class="sub1"><div class="cue">Bu bir örnek altyazı satırı,<br>iki satır da olabilir.</div></div></div></div>
+              <div class="srow"><span class="slabel">Yazı rengi</span><div class="swatches" data-k="color"></div></div>
+              <div class="srow"><span class="slabel">İkinci altyazı</span><div class="swatches" data-k="color2"></div></div>
+              <div class="srow"><span class="slabel">Yazı tipi</span><div class="segs" data-k="font"><button type="button" data-v="site">Site</button><button type="button" data-v="system">Sade</button><button type="button" data-v="serif">Serif</button></div></div>
+              <div class="srow"><span class="slabel">Kalınlık</span><div class="segs" data-k="weight"><button type="button" data-v="500">Normal</button><button type="button" data-v="700">Kalın</button></div></div>
+              <div class="srow"><span class="slabel">Kenar</span><div class="segs" data-k="edge"><button type="button" data-v="none">Yok</button><button type="button" data-v="outline">Çerçeve</button><button type="button" data-v="shadow">Gölge</button></div></div>
+              <div class="srow" data-when="edge"><span class="slabel">Kenar rengi</span><div class="swatches" data-k="edgeColor"></div></div>
+              <label class="field" data-when="outline"><span class="fhead">Çerçeve kalınlığı <span class="val" id="edgeVal"></span></span><input type="range" id="edgeWidth" min="0.5" max="4" step="0.5" /></label>
+              <div class="srow"><span class="slabel">Arka plan</span><div class="segs" data-k="bg"><button type="button" data-v="none">Yok</button><button type="button" data-v="box">Kutu</button></div></div>
+              <div class="srow" data-when="box"><span class="slabel">Kutu rengi</span><div class="swatches" data-k="bgColor"></div></div>
+              <label class="field" data-when="box"><span class="fhead">Kutu opaklığı <span class="val" id="bgVal"></span></span><input type="range" id="bgAlpha" min="0" max="100" step="5" /></label>
             </div>
             <div class="avos hidden" id="avOs">
               <div class="pickhead"><button class="cbtn" id="osBack" aria-label="Geri"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></svg></button><h3>OpenSubtitles</h3><button class="oslink" id="osAcct" type="button">Anahtar</button></div>
