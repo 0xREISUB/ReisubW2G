@@ -95,8 +95,8 @@ select { cursor: pointer; }
 .screenwrap { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; }
 .glow {
   position: absolute; inset: 0; margin: auto; width: min(100%, calc(100cqh * 16 / 9)); aspect-ratio: 16 / 9; max-height: 100%;
-  border-radius: 40px; pointer-events: none; transform: scale(1.06);
-  background: rgb(var(--glow) / .7); filter: blur(60px); opacity: .5; transition: background 1.2s linear, opacity .6s;
+  border-radius: 40px; pointer-events: none; transform: scale(calc(1.04 + var(--amb, .7) * .2));
+  filter: blur(56px) saturate(1.8) brightness(1.1); opacity: calc(.35 + var(--amb, .7) * .65); transition: opacity .6s, transform .6s;
 }
 body.noambient .glow { opacity: 0; }
 .player {
@@ -324,6 +324,7 @@ dialog::backdrop { background: rgb(6 8 14 / .7); backdrop-filter: blur(4px); }
 .meter > div { height: 100%; background: var(--sky); border-radius: 4px; }
 .settings { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .settings h3 { margin: 10px 0 0; display: flex; gap: 8px; align-items: baseline; }
+.settings .ambfield { color: var(--text); font-size: 14px; }
 .settings .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .settings .line span { display: inline-flex; align-items: center; gap: 6px; color: var(--mist); }
 .settings input[type=number] { width: 80px; }
@@ -372,7 +373,7 @@ body.landing { display: grid; grid-template-columns: 1.1fr 1fr; min-height: 100%
 }
 body {
   background:
-    radial-gradient(1100px 680px at 28% 42%, rgb(var(--glow) / .20), transparent 62%),
+    radial-gradient(1100px 680px at 28% 42%, rgb(var(--glow) / calc(.08 + var(--amb, .7) * .3)), transparent 62%),
     radial-gradient(900px 600px at 88% 6%, rgb(122 167 255 / .16), transparent 60%),
     radial-gradient(760px 560px at 72% 104%, rgb(95 209 176 / .10), transparent 60%),
     var(--night);
@@ -581,7 +582,7 @@ dialog::backdrop { background: rgb(6 8 14 / .42); -webkit-backdrop-filter: blur(
   .stage { display: flex; flex-direction: column; height: calc(100vh - 64px); height: calc(100dvh - 64px); }
   .theater { flex: none; padding: 10px 10px 6px; gap: 8px; overflow: visible; }
   .screenwrap { flex: none; container-type: normal; }
-  .glow { display: none; }
+  .glow { width: 100%; height: auto; filter: blur(34px) saturate(1.8) brightness(1.1); transform: scale(calc(1.02 + var(--amb, .7) * .1)); }
   .player { width: 100%; }
   .side { flex: 1; min-height: 0; height: auto; margin: 0 10px 10px; }
   .facts { display: none; }

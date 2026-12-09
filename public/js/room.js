@@ -22,7 +22,8 @@
     toasts: localStorage.getItem('w2g-toasts2') || 'important',
     desktop: localStorage.getItem('w2g-desktop') === '1',
     clientBuf: Number(localStorage.getItem('w2g-clientbuf') || 120),
-    ambient: localStorage.getItem('w2g-ambient') !== '0',
+    // Perde ışığı gücü 0-100 (0 = kapalı); eski aç/kapa ayarı kapalıysa 0 olarak taşınır
+    ambient: Number(localStorage.getItem('w2g-ambient2') ?? (localStorage.getItem('w2g-ambient') === '0' ? 0 : 70)),
   };
   const savePrefs = () => {
     localStorage.setItem(prefKey('follow'), prefs.followHost ? '1' : '0');
@@ -34,7 +35,7 @@
     localStorage.setItem('w2g-toasts2', prefs.toasts);
     localStorage.setItem('w2g-desktop', prefs.desktop ? '1' : '0');
     localStorage.setItem('w2g-clientbuf', prefs.clientBuf);
-    localStorage.setItem('w2g-ambient', prefs.ambient ? '1' : '0');
+    localStorage.setItem('w2g-ambient2', String(prefs.ambient));
   };
 
   const video = $('video');
@@ -1297,20 +1298,36 @@
   setInterval(renderProgress, 100);
   setInterval(() => { if (room.state.phase === 'preparing') renderState(); if (room.source) renderNowbar(); }, 1000);
 
-  // Perde ışığı: videonun ortalama rengini arka plana yansıt
-  const amb = $('ambient').getContext('2d', { willReadFrequently: true });
-  document.body.classList.toggle('noambient', !prefs.ambient);
+  // Perde ışığı: videonun küçültülmüş görüntüsü oynatıcının arkasında bulanık ve doygun parlar.
+  // Her karede eskinin üstüne yarı saydam çizilir; renkler yumuşakça değişir. Ortalama renk camlara da yansır.
+  const glow = $('glow');
+  const gctx = glow.getContext('2d', { willReadFrequently: true });
+  let glowEmpty = true;
+  function applyAmbient() {
+    const lvl = Math.max(0, Math.min(100, prefs.ambient)) / 100;
+    document.documentElement.style.setProperty('--amb', lvl.toFixed(2));
+    document.body.classList.toggle('noambient', lvl === 0);
+  }
+  applyAmbient();
+  let ambTick = 0;
   setInterval(() => {
-    if (!prefs.ambient || !room.source || video.readyState < 2 || document.hidden) return;
+    if (!prefs.ambient || document.hidden) return;
+    if (!room.source || video.readyState < 2) {
+      if (!glowEmpty) { gctx.clearRect(0, 0, glow.width, glow.height); glowEmpty = true; }
+      return;
+    }
     try {
-      amb.drawImage(video, 0, 0, 16, 9);
-      const d = amb.getImageData(0, 0, 16, 9).data;
+      gctx.globalAlpha = glowEmpty ? 1 : 0.22;
+      gctx.drawImage(video, 0, 0, glow.width, glow.height);
+      glowEmpty = false;
+      if (++ambTick % 6) return;
+      const d = gctx.getImageData(0, 0, glow.width, glow.height).data;
       let r = 0, g = 0, b = 0;
       for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
       const n = d.length / 4;
       document.documentElement.style.setProperty('--glow', `${Math.round(r / n)} ${Math.round(g / n)} ${Math.round(b / n)}`);
     } catch {}
-  }, 700);
+  }, 100);
 
   // ------------------------------------------------------------------ kontroller
   const togglePlay = () => {
@@ -1662,7 +1679,8 @@
     $('setToasts').value = prefs.toasts;
     $('setDesktop').checked = prefs.desktop;
     $('setClientBuf').value = prefs.clientBuf;
-    $('setAmbient').checked = prefs.ambient;
+    $('setAmbient').value = prefs.ambient;
+    $('ambVal').textContent = prefs.ambient ? `%${prefs.ambient}` : 'kapalı';
   }
   const pushSettings = () =>
     send({ type: 'settings', settings: { waitForAll: $('setWait').checked, readySeconds: Number($('setReady').value), maxWaitSeconds: Number($('setMaxWait').value), pauseOnStall: $('setStall').checked } });
@@ -1683,10 +1701,11 @@
     savePrefs();
     if (hls) { hls.config.maxBufferLength = prefs.clientBuf; hls.config.maxMaxBufferLength = Math.max(prefs.clientBuf * 2, 300); }
   };
-  $('setAmbient').onchange = (e) => {
-    prefs.ambient = e.target.checked;
+  $('setAmbient').oninput = (e) => {
+    prefs.ambient = Number(e.target.value);
+    $('ambVal').textContent = prefs.ambient ? `%${prefs.ambient}` : 'kapalı';
     savePrefs();
-    document.body.classList.toggle('noambient', !prefs.ambient);
+    applyAmbient();
   };
 
   connect();

@@ -31,11 +31,11 @@
   <main class="stage">
     <section class="theater">
       <div class="screenwrap" id="screenwrap">
-        <div class="glow" id="glow" aria-hidden="true"></div>
+        <canvas class="glow" id="glow" width="48" height="27" aria-hidden="true"></canvas>
         <div class="player idle nosrc" id="player">
           <video id="video" playsinline preload="auto"></video>
           <div class="tapzone" id="tapzone"></div>
-          <canvas id="ambient" width="16" height="9" hidden></canvas>
+          
           <div class="empty" id="empty">
             <h2 class="display">Perde boş</h2>
             <p id="emptyText">Bir film sayfasının bağlantısını ekle; videoyu bulup herkes için hazırlayalım.</p>
@@ -268,7 +268,7 @@
         <select id="setToasts"><option value="important">Yalnızca önemliler</option><option value="all">Hepsi</option><option value="none">Kapalı</option></select></label>
       <label class="switch"><input type="checkbox" id="setDesktop" /><span class="track"></span>Sekme arkadayken masaüstü bildirimi</label>
       <label class="line">Kendi tampon hedefin <span><input type="number" id="setClientBuf" min="30" max="900" /> sn</span></label>
-      <label class="switch"><input type="checkbox" id="setAmbient" /><span class="track"></span>Perde ışığı (videonun renkleri ekrana yansır)</label>
+      <label class="field ambfield"><span class="fhead">Perde ışığı (videonun renkleri etrafa yansır) <span class="val" id="ambVal"></span></span><input type="range" id="setAmbient" min="0" max="100" step="5" /></label>
     </div>
   </dialog>
 
