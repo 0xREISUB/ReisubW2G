@@ -22,6 +22,22 @@ app.use('/live', (req, res, next) => {
   if (req.path.endsWith('.ts') && fs.existsSync(path.join(ROOT, 'testmedia/live/.deny'))) return res.status(403).send('yasak');
   next();
 }, express.static(path.join(ROOT, 'testmedia/live')));
+// Çerezli canlı yayın: tarayıcı her liste isteğinde yeni çerez alır, parçalar 60 sn'den eski
+// çerezle 403 verir (gerçek sitelerdeki gibi; eklentinin tazelemesini dener)
+const tokAge = (req) => Date.now() - Number((/(?:^|; )livetok=t(\d+)/.exec(req.headers.cookie || '') || [])[1] || 0);
+app.use('/live-auth', (req, res, next) => {
+  res.set('cache-control', 'no-store');
+  if (req.path.endsWith('.m3u8')) res.cookie('livetok', `t${Date.now()}`, { path: '/' });
+  else if (req.path.endsWith('.ts') && tokAge(req) > 60000) return res.status(403).send('çerez eski');
+  next();
+}, express.static(path.join(ROOT, 'testmedia/live')));
+app.get('/watch/live-auth', (req, res) => {
+  res.cookie('livetok', `t${Date.now()}`, { path: '/' });
+  res.send(page('Çerezli Canlı Yayın', `
+  <div class="p"><video id="v" controls muted autoplay></video></div>
+  <script src="/vendor/hls.js"></script>
+  <script>const h = new Hls(); h.loadSource('/live-auth/master.m3u8'); h.attachMedia(document.getElementById('v'));</script>`));
+});
 app.get('/vendor/hls.js', (req, res) => res.sendFile(path.join(ROOT, 'node_modules/hls.js/dist/hls.min.js')));
 
 const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
@@ -35,6 +51,7 @@ app.get('/', (req, res) => res.send(page('Test Sitesi', `<ul>
   <li><a href="/watch/mp4">MP4 film + harici SRT</a></li>
   <li><a href="/watch/demo">Demo: gün batımı (1080p, EN/TR altyazı)</a></li>
   <li><a href="/watch/live">Canlı yayın (önce npm run fakelive)</a></li>
+  <li><a href="/watch/live-auth">Çerezli canlı yayın (çerez 60 sn'de eskir)</a></li>
   <li><a href="/watch/protected">Korumalı site (iframe + bot tespiti + gizli playlist)</a></li></ul>`)));
 
 mountProtected(app, ROOT, PORT, page);

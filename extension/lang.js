@@ -14,6 +14,7 @@ const EN = {
   'Bunu gönder': 'Send this',
   'Gönderiliyor…': 'Sending…',
   'Gönderildi. Sunucu linkleri inceliyor; sonucu odadaki bildirimlerden izleyebilirsin.': 'Sent. The server is checking the links; follow the result in the room’s notifications.',
+  'Bu sekmeyi açık tutarsan bağlantı kendiliğinden tazelenir.': 'Keep this tab open and the link stays fresh on its own.',
   'Akış (m3u8)': 'Stream (m3u8)',
   'Video dosyası': 'Video file',
   'Altyazı': 'Subtitle',

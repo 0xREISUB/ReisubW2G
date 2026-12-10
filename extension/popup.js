@@ -77,8 +77,10 @@ async function send(prefer) {
       method: 'POST',
       body: JSON.stringify({ pageUrl: tab.url, title: tab.title, items, prefer: prefer?.url }),
     });
+    // Bu sekme açık kaldıkça güncel çerez ve bağlantılar odaya iletilir (bg.js)
+    await chrome.storage.local.set({ watch: { tabId: tab.id, conn, pageUrl: tab.url, at: Date.now() } });
     msg.className = 'msg ok';
-    msg.textContent = T('Gönderildi. Sunucu linkleri inceliyor; sonucu odadaki bildirimlerden izleyebilirsin.');
+    msg.textContent = T('Gönderildi. Sunucu linkleri inceliyor; sonucu odadaki bildirimlerden izleyebilirsin.') + ' ' + T('Bu sekmeyi açık tutarsan bağlantı kendiliğinden tazelenir.');
   } catch (e) {
     msg.className = 'msg bad';
     msg.textContent = e.message;

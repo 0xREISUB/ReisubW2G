@@ -42,7 +42,9 @@ export class LiveList {
       fresh = segs.slice(from);
     } else {
       fresh = segs.filter((s) => s.seq > this.lastSeq && !this.seen.has(segId(s)));
-      if (!fresh.length && segs.length && !this.seen.has(segId(segs[segs.length - 1]))) {
+      // Sıra numarası açıkça geri gittiyse kaynak yeniden başlamıştır (adresler yalnızca yeni anahtarla
+      // değiştiyse aynı parçalardır, eklenmez)
+      if (!fresh.length && segs.length && segs[segs.length - 1].seq < this.lastSeq - 2 && !this.seen.has(segId(segs[segs.length - 1]))) {
         // Kaynak yeniden başlamış (sıra numarası sıfırlanmış): görmediklerimizi kesintiyle ekle
         fresh = segs.filter((s) => !this.seen.has(segId(s)));
         if (fresh.length) fresh[0] = { ...fresh[0], disc: true };

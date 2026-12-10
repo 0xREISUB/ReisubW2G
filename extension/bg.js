@@ -11,6 +11,49 @@ const IS_FIREFOX = typeof browser !== 'undefined' && !!browser.runtime?.getBrows
 const opt = (o) => (IS_FIREFOX ? o : [...o, 'extraHeaders']);
 const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
 
+// ---- Tazeleme: yayın gönderilen sekme açık kaldıkça güncel çerez ve adresleri odaya ilet ----
+// Siteler parça izinlerini çerezle ya da imzalı adresle verir ve bunlar birkaç dakikada eskir. Tarayıcı
+// onları kendiliğinden yeniler; sunucu ise ilk gönderilen kopyayla kalır. Bu yüzden güncelleri iletiyoruz.
+const MEDIA_PATH = /\.(m3u8|ts|m4s|aac|m4a|mp4|vtt|key)$/i;
+const KEEP_HDR = /^(cookie|referer|origin|authorization|user-agent|x-[\w-]+)$/;
+let watch = null; // { tabId, conn: { server, room, key, ht }, pageUrl }
+const fresh = { lists: new Map(), hosts: new Map(), lastSent: 0, timer: null };
+chrome.storage.local.get('watch').then((r) => { watch = r.watch || null; });
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.watch) watch = ch.watch.newValue || null; });
+const stopWatch = () => { watch = null; chrome.storage.local.remove('watch'); };
+
+function noteFresh(d, headers, isList) {
+  if (!watch || d.tabId !== watch.tabId) return;
+  let u;
+  try { u = new URL(d.url); } catch { return; }
+  if (!isList && !MEDIA_PATH.test(u.pathname)) return;
+  const keep = {};
+  for (const [k, v] of Object.entries(headers)) if (KEEP_HDR.test(k)) keep[k] = v;
+  if (Object.keys(keep).length) fresh.hosts.set(u.host, keep);
+  if (isList || /\.m3u8$/i.test(u.pathname)) fresh.lists.set(u.origin + u.pathname, d.url);
+  if (!fresh.timer) fresh.timer = setTimeout(flushFresh, Math.max(1000, 15000 - (Date.now() - fresh.lastSent)));
+}
+
+async function flushFresh() {
+  fresh.timer = null;
+  if (!watch || (!fresh.lists.size && !fresh.hosts.size)) return;
+  const { conn } = watch;
+  const body = { pageUrl: watch.pageUrl, items: [...fresh.lists.values()].map((url) => ({ url })), hosts: Object.fromEntries(fresh.hosts) };
+  fresh.lists.clear();
+  fresh.hosts.clear();
+  fresh.lastSent = Date.now();
+  try {
+    const r = await fetch(`${conn.server}/api/rooms/${conn.room}/refresh`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'content-type': 'application/json', ...(conn.key ? { 'x-w2g-key': conn.key } : {}), ...(conn.ht ? { 'x-w2g-host': conn.ht } : {}) },
+      body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.stale) stopWatch(); // oda kapandı ya da odaya başka bir sayfadan video yüklendi
+  } catch {}
+}
+
 const pending = new Map(); // requestId -> { headers }
 const byUrl = new Map(); // url -> headers (hook ile bulunanlar için)
 
@@ -62,9 +105,12 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     if (d.tabId < 0) return;
     if (d.type === 'main_frame') {
       update(d.tabId, () => ({ pageUrl: d.url, items: [] }));
+      // İzlenen sekme başka bir siteye geçtiyse tazelemeyi bırak (aynı sitede yenileme sürer)
+      if (watch && d.tabId === watch.tabId && originOf(d.url) !== originOf(watch.pageUrl)) stopWatch();
       return;
     }
     const headers = headerObj(d.requestHeaders);
+    noteFresh(d, headers, false);
     pending.set(d.requestId, headers);
     byUrl.set(d.url, headers);
     if (pending.size > 800) pending.delete(pending.keys().next().value);
@@ -96,13 +142,17 @@ chrome.webRequest.onHeadersReceived.addListener(
     if (kind === 'file' && d.type !== 'media' && !size) return;
     const init = d.initiator || originOf(d.documentUrl || d.originUrl); // Chrome: initiator, Firefox: documentUrl
     if (!headers.referer && init && init !== 'null') headers.referer = init + '/';
+    if (kind === 'hls') noteFresh(d, headers, true);
     addItem(d.tabId, { kind, url: d.url, headers, size, frame: d.frameId === 0 ? 'top' : 'iframe' });
   },
   { urls: ['<all_urls>'] },
   opt(['responseHeaders']),
 );
 
-chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(`tab:${tabId}`));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove(`tab:${tabId}`);
+  if (watch && watch.tabId === tabId) stopWatch();
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'found' && sender.tab) {

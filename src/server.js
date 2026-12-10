@@ -43,6 +43,30 @@ app.post('/api/rooms/:id/extension', (req, res) => {
   room.loadFromExtension({ pageUrl, title, items: items.slice(0, 40), prefer });
   res.json({ ok: true });
 });
+// Eklenti: yayın gönderilen sekme açık kaldıkça güncel çerezleri ve adresleri iletir
+const REFRESH_HDR = /^(cookie|referer|origin|authorization|user-agent|x-[\w-]+)$/;
+app.post('/api/rooms/:id/refresh', (req, res) => {
+  const room = rooms.get(req.params.id);
+  if (!room) return res.status(404).json({ error: 'Oda bulunamadı', stale: true });
+  if (!canAddFromExt(room, req)) return res.status(403).json({ error: 'Yetki yok', stale: true });
+  const src = room.source;
+  if (!src) return res.json({ ok: false, stale: true });
+  // Başka bir sayfadan gelen kaynak yüklenmişse bu sekme artık ilgisiz
+  const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+  const { pageUrl, items, hosts } = req.body || {};
+  const pageNow = room.capture?.url;
+  if (pageNow && pageUrl && originOf(pageNow) !== originOf(pageUrl)) return res.json({ ok: false, stale: true });
+  const cleanHosts = {};
+  for (const [host, h] of Object.entries(hosts && typeof hosts === 'object' ? hosts : {}).slice(0, 30)) {
+    if (!/^[\w.-]+(:\d+)?$/.test(host) || !h || typeof h !== 'object') continue;
+    const o = {};
+    for (const [k, v] of Object.entries(h)) if (typeof v === 'string' && v.length < 8000 && REFRESH_HDR.test(k.toLowerCase())) o[k.toLowerCase()] = v;
+    if (Object.keys(o).length) cleanHosts[host] = o;
+  }
+  const list = (Array.isArray(items) ? items : []).filter((i) => typeof i?.url === 'string' && /^https?:/i.test(i.url) && i.url.length < 4000);
+  res.json({ ok: true, used: src.refreshFromExtension({ items: list, hosts: cleanHosts }) });
+});
+
 // Firefox/Zen: imzalı .xpi'ler releases/firefox/ altında. Giriş gerekmez (Firefox güncellemeyi
 // çerezsiz sorar; eklentinin kodu zaten açık kaynak).
 const XPI_DIR = path.join(ROOT, 'releases/firefox');

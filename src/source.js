@@ -66,6 +66,9 @@ export class Source {
     };
     this.rateWin = [];
     this.cooling = new Map(); // ön-yüklemede başarısız parça -> { n, until }: kuyruğu tıkamasın
+    // Eklentinin, site sekmesi açıkken ilettiği güncel başlıklar (sunucu adına göre) ve adresler
+    this.hostHeaders = new Map(); // host -> { cookie, referer, ... }
+    this.fetchUrl = new Map(); // ilk adres -> aynı yoldaki güncel adres
     this.active = 0;
     this.stopped = false;
     this.cache.scorer = (meta) => this.#score(meta);
@@ -236,7 +239,7 @@ export class Source {
 
   #refreshLive(ll, base = this.liveBase) {
     ll.refreshing ||= (async () => {
-      const r = await upstreamText(ll.url, this.headers);
+      const r = await upstreamText(this.#real(ll.url), this.#hdr(ll.url));
       if (!r.text.trimStart().startsWith('#EXTM3U')) throw new Error('canlı liste m3u8 değil');
       const added = ll.merge(parseMedia(r.text, r.finalUrl), base);
       ll.refreshedAt = Date.now();
@@ -286,6 +289,46 @@ export class Source {
     this.room.notify('info', 'Ön-yükleme sesi değişti', 'Sunucu tamponu artık oda varsayılan ses parçasını dolduruyor');
   }
 
+  // ---- Eklentiden tazeleme ----
+  // Site çerezleri ve imzalı adresler zamanla eskir; tarayıcı bunları kendiliğinden yeniler. Eklenti, yayın
+  // gönderilen sekme açık kaldıkça güncellerini iletir; burada yayını sıfırlamadan kullanılır.
+  #hdr(url) {
+    let host = '';
+    try { host = new URL(url).host; } catch {}
+    const h = this.hostHeaders.get(host);
+    return h ? { ...this.headers, ...h } : this.headers;
+  }
+  #real(url) {
+    return this.fetchUrl.get(url) || url;
+  }
+  refreshFromExtension({ items = [], hosts = {} }) {
+    let n = 0;
+    for (const [host, h] of Object.entries(hosts).slice(0, 30)) {
+      this.hostHeaders.set(host.toLowerCase(), h);
+      n++;
+    }
+    const pathKey = (u) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return ''; } };
+    const originals = [this.url, ...(this.liveLists ? this.liveLists.keys() : []), ...this.subtitles.filter((s) => s.url).map((s) => s.url)];
+    for (const it of items.slice(0, 60)) {
+      const k = pathKey(it.url);
+      if (!k) continue;
+      for (const o of originals) {
+        if (o !== it.url && pathKey(o) === k) {
+          this.fetchUrl.set(o, it.url);
+          n++;
+        }
+      }
+    }
+    if (!n) return 0;
+    // Erişim yüzünden bekleyen parçalar hemen yeniden denensin
+    for (const [k, c] of this.cooling) if (c.until !== Infinity) this.cooling.delete(k);
+    if (Date.now() - (this.refreshNoted || 0) > 600000) {
+      this.refreshNoted = Date.now();
+      this.room.notify('info', 'Eklenti bağlantıyı tazeliyor', 'Video sitesinin sekmesi açık kaldıkça güncel çerezler ve bağlantılar sunucuya iletiliyor');
+    }
+    return n;
+  }
+
   // ---- Erişim reddi ----
   // Kaynak art arda 401/403 verirse (site oturumu kapanmış ya da süresi dolmuş) ham hatalar yerine tek uyarı.
   // Başarılı bir parça gelince uyarı kalkar.
@@ -304,8 +347,9 @@ export class Source {
     this.lastDenyAt = now;
     if (this.denyCount >= 3 && !this.denied) {
       this.denied = now;
-      this.room.notify('error', 'Yayın sitesi erişimi kesti',
-        `Kaynak sunucu HTTP ${err.status} veriyor: sitenin oturumu kapanmış ya da süresi dolmuş olabilir. Video sayfasını yenileyip eklentiden yeniden gönder. İzlerken o sekmeyi açık tutmak kesilmeyi önleyebilir.`);
+      // Canlı TV yayınları reklam aralarında internete parça vermeyebiliyor (TRT'de ~10 dk arayla 2-3 dk)
+      if (this.live) this.room.notify('warn', 'Yayın sitesi parçaları vermiyor', `Kaynak sunucu HTTP ${err.status} veriyor. Canlı yayında bu çoğunlukla reklam arasıdır ve birkaç dakikada kendiliğinden geçer. 5 dakikadan uzun sürerse video sayfasını yenileyip eklentiden yeniden gönder.`);
+      else this.room.notify('error', 'Yayın sitesi erişimi kesti', `Kaynak sunucu HTTP ${err.status} veriyor: sitenin oturumu kapanmış ya da süresi dolmuş olabilir. Video sayfasını yenileyip eklentiden yeniden gönder. İzlerken o sekmeyi açık tutmak kesilmeyi önleyebilir.`);
     }
   }
 
@@ -347,7 +391,7 @@ export class Source {
     let text;
     if (cached && Date.now() - cached.at < ttl) text = cached.text;
     else {
-      const r = await upstreamText(url, this.headers);
+      const r = await upstreamText(this.#real(url), this.#hdr(url));
       text = r.text;
       this.playlistText.set(url, { text, at: Date.now() });
       const list = parseMedia(text, r.finalUrl);
@@ -363,7 +407,7 @@ export class Source {
     return this.cache.getOrFetch(
       key,
       async () => {
-        const r = await upstreamFetch(url, this.headers, { range: br }).catch((e) => {
+        const r = await upstreamFetch(this.#real(url), this.#hdr(url), { range: br }).catch((e) => {
           this.noteUpstream(e);
           throw e;
         });
