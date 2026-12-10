@@ -68,14 +68,14 @@ function pump() {
 }
 
 export class Ladder {
-  constructor(src, info, origBps) {
+  constructor(src, info, origBps, below = Infinity) {
     this.src = src;
     this.width = info.width;
     this.height = info.height;
     this.codec = info.codec;
     this.origBps = origBps;
     const origK = origBps / 1000;
-    this.rungs = STEPS.filter((h) => h < info.height * 0.93).map((h) => ({
+    this.rungs = STEPS.filter((h) => h < Math.min(info.height, below) * 0.93).map((h) => ({
       height: h,
       width: Math.round((info.width * h) / info.height / 2) * 2,
       kbps: Math.max(120, Math.round(Math.min(RATE_K[h], origK * Math.pow(h / info.height, 1.5)))),
@@ -83,9 +83,13 @@ export class Ladder {
     this.failures = 0;
   }
 
-  // Kaynak uygunsa ilk segmenti inceleyip merdiveni kurar; uygun değilse null
+  // Kaynak uygunsa ilk segmenti inceleyip merdiveni kurar; uygun değilse null.
+  // Canlıda kaynak birden çok kalite verse de en düşüğünün altına (144p'ye kadar) iner: bağlantısı
+  // yetişmeyen izleyici yayından geri düşmesin.
   static async create(src) {
-    if (src.kind !== 'hls' || src.live || src.variants.length !== 1) return null;
+    if (src.kind !== 'hls') return null;
+    const minH = Math.min(...src.variants.map((v) => v.height || Infinity));
+    if (src.variants.length !== 1 && !(src.live && minH > 200)) return null;
     const tr = src.tracks.find((t) => t.name === 'video');
     const list = tr?.list;
     if (!list || list.encrypted || !list.segments.length) return null;
@@ -98,7 +102,7 @@ export class Ladder {
     const info = await probe(buf);
     if (!info || info.height < 300) return null;
     const bps = Math.round((buf.length * 8) / Math.max(1, seg.duration));
-    const l = new Ladder(src, info, bps);
+    const l = new Ladder(src, info, bps, src.variants.length > 1 ? minH : Infinity);
     return l.rungs.length ? l : null;
   }
 
@@ -129,9 +133,11 @@ export class Ladder {
     const list = this.list;
     if (!list || !this.rung(h)) throw new Error('Böyle bir kalite yok');
     const td = Math.ceil(Math.max(list.targetDuration || 0, ...list.segments.map((s) => s.duration)));
-    const lines = ['#EXTM3U', '#EXT-X-VERSION:3', `#EXT-X-TARGETDURATION:${td}`, '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD'];
-    list.segments.forEach((s, i) => lines.push(`#EXTINF:${s.duration.toFixed(3)},`, `/hls/${this.src.room.id}/tx?h=${h}&i=${i}`));
-    lines.push('#EXT-X-ENDLIST');
+    // Canlı liste yalnızca sona eklenir; sıra numaraları orijinal kaliteyle aynı kalır
+    const live = !list.endList;
+    const lines = ['#EXTM3U', '#EXT-X-VERSION:3', `#EXT-X-TARGETDURATION:${td}`, `#EXT-X-MEDIA-SEQUENCE:${list.firstSeq || 0}`, `#EXT-X-PLAYLIST-TYPE:${live ? 'EVENT' : 'VOD'}`];
+    list.segments.forEach((s, i) => lines.push(...(s.disc ? ['#EXT-X-DISCONTINUITY'] : []), `#EXTINF:${s.duration.toFixed(3)},`, `/hls/${this.src.room.id}/tx?h=${h}&i=${i}`));
+    if (!live) lines.push('#EXT-X-ENDLIST');
     return lines.join('\n') + '\n';
   }
 

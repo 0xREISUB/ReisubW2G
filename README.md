@@ -56,9 +56,11 @@ link tied to one session doesn't stall the whole room.
 - **Real sync.** Play, pause and seek apply to everyone. Play waits until everyone has buffered
   (8 s by default); if someone stalls, the room waits for them. Small drifts are corrected with
   playback rate, large ones with a seek.
-- **Live streams.** The server records a live stream from the moment it opens in the room, so
-  everyone watches the same moment, can pause or rewind, and jump back with **Go live**. How far back
-  you can rewind depends on the buffer size.
+- **Live streams.** Nobody waits for anyone: each viewer follows the stream as closely as their
+  connection allows, and pausing or rewinding only affects them. If a connection can't keep up, quality
+  drops step by step (down to a server-made 144p); if someone still falls far behind, they jump to the
+  latest moment. The server records the stream from the moment it opens, so **Go live** and rewinding
+  work for everyone; how far back depends on the buffer size.
 - **Audio and subtitles.** Dubbed audio tracks and subtitles (segmented WebVTT in HLS, external
   SRT/VTT/ASS) are listed. The host's choice is the room default; anyone can switch to their own.
   Subtitles can also be shifted, resized or uploaded from your computer.

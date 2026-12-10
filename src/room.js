@@ -48,6 +48,7 @@ export class Room {
 
   // ---- yardımcılar ----
   position(now = Date.now()) {
+    if (this.source?.live) return this.livePos();
     const s = this.state;
     if (!s.playing) return s.position;
     return s.position + Math.max(0, now - s.updatedAt) / 1000;
@@ -111,9 +112,24 @@ export class Room {
     this.broadcast({ type: 'capture', capture: this.capture?.info() || null });
   }
 
+  // Canlıda herkes kendi yerinde: sunucu için konum en gerideki izleyici (tampon onu korur,
+  // ön-yükleme oradan yayının ucuna kadar doldurur)
+  livePos() {
+    const now = Date.now();
+    const ts = [...this.members.values()].filter((m) => m.status && now - m.status.at < 10000 && Number.isFinite(m.status.currentTime) && m.status.currentTime > 0).map((m) => m.status.currentTime);
+    return ts.length ? Math.min(...ts) : this.liveEdgePos();
+  }
+
   liveEdgePos() {
     const src = this.source;
     return Math.max(0, (src?.duration || 0) - (src?.liveDelay || 6));
+  }
+
+  // Canlı yayın bitti: kayıt normal video olur, oda en gerideki izleyicinin yerinde durur
+  liveEnded(pos) {
+    this.state = { playing: false, position: pos, updatedAt: Date.now(), phase: 'paused', waitingFor: [], reason: 'Canlı yayın bitti' };
+    this.broadcastSource();
+    this.broadcastState();
   }
 
   broadcastStats() {
@@ -171,6 +187,7 @@ export class Room {
   // ---- oynatma kontrolü ----
   requestPlay(by, reason = '') {
     if (!this.source) return this.notify('warn', 'Önce bir video yükle', '');
+    if (this.source.live) return; // canlıda herkes kendi oynatıcısını yönetir
     const s = this.state;
     s.position = this.position();
     if (this.settings.waitForAll && this.members.size > 0) {
@@ -201,6 +218,7 @@ export class Room {
   }
 
   pause(by, why) {
+    if (this.source?.live) return;
     const s = this.state;
     s.position = this.position();
     s.playing = false;
@@ -213,10 +231,9 @@ export class Room {
   }
 
   seek(by, pos) {
+    if (this.source?.live) return;
     const s = this.state;
     pos = Math.max(0, Number(pos) || 0);
-    // Canlıda henüz yayınlanmamış ana atlanamaz: en fazla canlı ucunun birkaç saniye gerisi
-    if (this.source?.live) pos = Math.min(pos, this.liveEdgePos());
     const wasActive = s.playing || s.phase === 'preparing';
     s.position = pos;
     s.updatedAt = Date.now();
@@ -234,10 +251,7 @@ export class Room {
     if (!st || Date.now() - st.at > 4000) return false;
     if (Math.abs((st.currentTime || 0) - this.state.position) > 2) return false;
     if (st.ended || st.bufferedToEnd) return true;
-    let need = this.settings.readySeconds;
-    // Canlıda ileride ancak yayının ucuna kadar video var
-    if (this.source?.live) need = Math.min(need, Math.max(1, this.source.duration - this.state.position - 2));
-    return (st.bufferedAhead || 0) >= need;
+    return (st.bufferedAhead || 0) >= this.settings.readySeconds;
   }
 
   #checkReady() {
@@ -260,7 +274,7 @@ export class Room {
     this.#checkReady();
     // Takılan üye varsa herkesi durdur ve bekle
     const s = this.state;
-    if (s.phase === 'playing' && this.settings.waitForAll && this.settings.pauseOnStall && Date.now() - s.updatedAt > 4000) {
+    if (s.phase === 'playing' && !this.source?.live && this.settings.waitForAll && this.settings.pauseOnStall && Date.now() - s.updatedAt > 4000) {
       const stalled = [...this.members.values()].filter((m) => m.status && Date.now() - m.status.at < 3000 && m.status.stalledMs > 1500);
       if (stalled.length) {
         const names = stalled.map((m) => m.name).join(', ');
@@ -350,7 +364,9 @@ export class Room {
       return;
     }
     this.source = src;
-    this.state = { playing: false, position: 0, updatedAt: Date.now(), phase: 'paused', waitingFor: [], reason: 'Yeni video' };
+    this.state = src.live
+      ? { playing: true, position: 0, updatedAt: Date.now(), phase: 'live', waitingFor: [], reason: 'Canlı yayın' }
+      : { playing: false, position: 0, updatedAt: Date.now(), phase: 'paused', waitingFor: [], reason: 'Yeni video' };
     // Oda varsayılanları: siteninkiler
     const defAudio = src.audios.find((a) => a.default) || src.audios[0];
     const trSub = src.subtitles.find((s) => s.lang?.startsWith('tr'));

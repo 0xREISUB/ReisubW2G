@@ -165,8 +165,13 @@ export class Source {
       if (!l) return;
       this.ladder = l;
       const v = this.variants[0];
+      const rungs = l.rungs.map((r) => r.height + 'p').join(', ');
+      if (this.variants.length > 1) {
+        this.room.notify('success', 'Alt kaliteler eklendi', `Bağlantısı canlıya yetişmeyenler için ${rungs} sunucuda küçültülerek sunulacak`);
+        return;
+      }
       Object.assign(v, { height: l.height, width: l.width });
-      this.room.notify('success', 'Alt kaliteler eklendi', `Kaynak yalnızca ${l.height}p veriyor; ${l.rungs.map((r) => r.height + 'p').join(', ')} sunucuda küçültülerek sunulacak. Seçen olursa hazırlanır.`);
+      this.room.notify('success', 'Alt kaliteler eklendi', `Kaynak yalnızca ${l.height}p veriyor; ${rungs} sunucuda küçültülerek sunulacak. Seçen olursa hazırlanır.`);
     } catch (e) {
       this.room.notify('debug', 'Alt kaliteler üretilemedi', e.message);
     }
@@ -211,7 +216,7 @@ export class Source {
     this.liveDelay = Math.max(6, 3 * (vll.targetDuration || 2));
     const hlsSubs = this.subtitles.filter((x) => x.origin === 'hls').length;
     if (hlsSubs) this.subtitles = this.subtitles.filter((x) => x.origin !== 'hls');
-    this.room.notify('success', 'Canlı yayın', `Yayın odaya açıldığı andan itibaren biriktiriliyor: herkes aynı anı izler, geri sarılabilir.${hlsSubs ? ' · Yayının kendi altyazıları canlıda kullanılamıyor' : ''}`);
+    this.room.notify('success', 'Canlı yayın', `Herkes yayını kendi hızında, bağlantısının izin verdiği kadar yakından izler; durdurmak ve geri sarmak kişiseldir.${hlsSubs ? ' · Yayının kendi altyazıları canlıda kullanılamıyor' : ''}`);
   }
 
   async #liveList(url, base, track = 'other') {
@@ -257,9 +262,10 @@ export class Source {
     }
     this.duration = vll.totalDuration;
     if (vll.endList) {
+      const pos = this.room.livePos();
       this.live = false;
       this.room.notify('info', 'Canlı yayın bitti', `Kaydedilen ${fmtTime(this.duration)} izlenebilir (tamponda kalan kadarı)`);
-      this.room.broadcastSource();
+      this.room.liveEnded(Math.min(pos, this.duration));
     }
   }
 
@@ -284,7 +290,7 @@ export class Source {
   masterPlaylist() {
     const text = this.masterRaw;
     const map = (u, k, br) => this.proxyUrl(u, k, br);
-    if (this.liveLists && !isMaster(text)) return rewritePlaylist(this.tracks[0].list.text(), this.url, map);
+    if (this.liveLists && !isMaster(text) && !this.ladder) return rewritePlaylist(this.tracks[0].list.text(), this.url, map);
     if (!this.ladder) return rewritePlaylist(text, this.url, map, { dropSubtitles: true });
     const l = this.ladder;
     if (isMaster(text)) {

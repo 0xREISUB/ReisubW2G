@@ -87,8 +87,10 @@ Gereken: Node 20+, Google Chrome (yoksa Playwright Chromium ya da `CHROME_PATH`)
 - **Senkron oynatma**: Oynat/durdur/atla herkese uygulanır. Oynat'a basınca herkesin belirli bir süre
   (varsayılan 8 sn) arabelleğe alması beklenir, sonra herkes aynı anda başlar. Biri takılırsa herkes
   durur ve bekler. Küçük sapmalar oynatma hızıyla, büyükler atlamayla düzeltilir.
-- **Canlı yayın**: Sunucu canlı yayını odaya açıldığı andan itibaren biriktirir. Herkes aynı anı
-  izler, durdurabilir, geri sarabilir; **Canlıya dön** ile en güncel ana dönülür. Ne kadar geri
+- **Canlı yayın**: Kimse kimseyi beklemez. Herkes yayını bağlantısının izin verdiği kadar yakından
+  izler; durdurmak ve geri sarmak kişiseldir. Bağlantı yetişmezse kalite adım adım düşer (sunucunun
+  ürettiği 144p'ye kadar); yine de çok geride kalan yayının ucuna atlanır. Sunucu yayını odaya
+  açıldığı andan itibaren biriktirir, **Canlıya dön** ve geri sarma bu sayede çalışır; ne kadar geri
   sarılabileceği tampon boyutuna bağlıdır.
 - **Kişisel çözünürlük**: Otomatik (bağlantıya göre) ya da elle seçilir. Kimse diğerini etkilemez.
   Seçim döner çarkla yapılır: çevirmek göz gezdirir, uygulamak için satıra tıklanır.

@@ -444,6 +444,7 @@
 
   function loadPlayer(src) {
     loadedPlayUrl = src.playUrl;
+    Object.assign(liveG, { follow: true, paused: false, capH: null, lastStep: 0, okSince: 0, lagSince: 0, minAuto: 0 });
     if (hls) { hls.destroy(); hls = null; }
     subCache.clear();
     const url = `${src.playUrl}?v=${Date.now()}`;
@@ -459,12 +460,14 @@
         startLevel: -1,
         capLevelToPlayerSize: false,
         abrEwmaDefaultEstimate: 5e6,
+        liveSyncDurationCount: 3, // canlı: yayının ~3 segment gerisinde dur
       });
       hls.on(Hls.Events.MANIFEST_PARSED, (e, d) => {
         // Sunucuda küçültülen kaliteler yalnızca elle seçilince kullanılır; otomatik mod orijinalde kalır
         const orig = hls.levels.filter((l) => !isTxLevel(l));
         if (orig.length < hls.levels.length) {
           hls.config.minAutoBitrate = Math.min(...orig.map((l) => l.maxBitrate || l.bitrate));
+          liveG.minAuto = hls.config.minAutoBitrate;
           const first = hls.levels.indexOf(orig.sort((a, b) => b.height - a.height)[0]);
           if (first >= 0) hls.startLevel = first;
         }
@@ -1147,8 +1150,114 @@
   };
   const shouldPlay = () => room.state.playing && serverNow() >= room.state.updatedAt;
   let lastDrift = 0;
+
+  // ---- Canlı yayın: herkes kendi oynatıcısında ----
+  // Kimse kimseyi beklemez. Bağlantı yetişmezse kalite adım adım (gerekirse 144p'ye kadar) düşer;
+  // yine de çok geride kalınırsa yayının ucuna atlanır. Bilerek durduran ya da geri saran olduğu yerde kalır.
+  const liveG = { follow: true, paused: false, capH: null, lastStep: 0, okSince: 0, lagSince: 0, minAuto: 0 };
+  const liveTd = () => hls?.levels?.[hls.currentLevel]?.details?.targetduration || 2;
+  const liveEdge = () => hls?.liveSyncPosition ?? stats?.live?.at ?? (room.source?.duration || 0);
+  const liveLatency = () => Math.max(0, liveEdge() - video.currentTime);
+  const byHeight = () => hls.levels.map((l, i) => ({ h: l.height, i, b: l.bitrate })).sort((a, b) => a.h - b.h || a.b - b.b);
+  function liveStepDown(why) {
+    // Bir alt kaliteye in (en düşüğe kadar, sunucunun ürettiği 144p dahil)
+    if (!hls) return;
+    const cur = liveG.capH ?? hls.levels[hls.currentLevel]?.height ?? Infinity;
+    const lower = byHeight().filter((x) => x.h < cur).pop();
+    if (!lower) return;
+    liveG.capH = lower.h;
+    hls.config.minAutoBitrate = 0;
+    hls.autoLevelCapping = lower.i;
+    if (hls.autoLevelEnabled) hls.nextAutoLevel = lower.i;
+    else hls.nextLevel = lower.i;
+    localNotify('warn', why, `Kalite ${lower.h}p'ye düşürüldü`);
+  }
+  function liveUncap() {
+    liveG.capH = null;
+    hls.autoLevelCapping = -1;
+    hls.config.minAutoBitrate = liveG.minAuto;
+    const want = prefs.quality === 'auto' ? -1 : hls.levels.findIndex((l) => l.height === Number(prefs.quality));
+    if (!hls.autoLevelEnabled || want >= 0) hls.nextLevel = want;
+    localNotify('success', 'Bağlantı toparlandı', 'Kalite sınırı kaldırıldı');
+  }
+  function goLive() {
+    liveG.follow = true;
+    liveG.paused = false;
+    liveG.lagSince = 0;
+    video.currentTime = liveEdge();
+    video.play().catch(() => {});
+    renderState();
+  }
+  function liveLoop() {
+    lastDrift = 0;
+    if (liveG.paused) {
+      if (!video.paused) video.pause();
+      video.playbackRate = 1;
+      stalledSince = null;
+      return;
+    }
+    if (video.paused && !video.ended) video.play().catch((err) => {
+      if (err.name === 'NotAllowedError' && !autoplayBlocked) {
+        autoplayBlocked = true;
+        video.muted = true;
+        video.play().catch(() => {});
+        localNotify('warn', 'Tarayıcın sesli otomatik oynatmaya izin vermedi', 'Video sessiz başladı; sesi açmak için hoparlör düğmesine bas');
+        renderState();
+      }
+    });
+    if (video.readyState < 3) stalledSince ||= Date.now();
+    else stalledSince = null;
+    if (!hls || !liveG.follow) {
+      video.playbackRate = 1;
+      return;
+    }
+    const td = liveTd();
+    const lat = liveLatency();
+    const soft = Math.max(6, 2 * td);
+    const hard = Math.max(25, 6 * td);
+    const now = Date.now();
+    const stalling = stalledSince && now - stalledSince > 1500;
+    if (lat > hard) {
+      // Çok geride kaldı: yayının ucuna atla, bağlantı yetmediği belli, kaliteyi de düşür
+      video.currentTime = liveEdge();
+      liveStepDown('Canlıdan çok geride kaldın, yayının ucuna atlandı');
+      Object.assign(liveG, { lastStep: now, okSince: 0, lagSince: 0 });
+      return;
+    }
+    if (stalling) {
+      // Takılıyor: bağlantı bu kaliteye yetmiyor
+      if (now - liveG.lastStep > 6000) {
+        liveStepDown('Bağlantın canlıya yetişmiyor');
+        liveG.lastStep = now;
+      }
+      liveG.okSince = 0;
+      return;
+    }
+    if (lat > soft) {
+      // Takılmıyor ama geride: biraz hızlanarak yetiş; uzun sürerse uca atla
+      liveG.lagSince ||= now;
+      video.playbackRate = 1.1;
+      if (lat > 2 * soft && now - liveG.lagSince > 8000) {
+        video.currentTime = liveEdge();
+        liveG.lagSince = 0;
+        localNotify('info', 'Canlıya yetişildi', 'Geride kaldığın kısım atlandı');
+      }
+      liveG.okSince = 0;
+      return;
+    }
+    liveG.lagSince = 0;
+    video.playbackRate = 1;
+    liveG.okSince ||= now;
+    if (liveG.capH != null && now - liveG.okSince > 45000) {
+      liveUncap();
+      liveG.okSince = now;
+      liveG.lastStep = now;
+    }
+  }
+
   function syncLoop() {
     if (!room.source || video.readyState === 0) return;
+    if (room.source.live) return liveLoop();
     const s = room.state;
     const target = expectedPos();
     if (shouldPlay()) {
@@ -1237,12 +1346,12 @@
   const ICON_PAUSE = 'M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z';
   function renderState() {
     const s = room.state;
-    const active = s.playing || s.phase === 'preparing';
+    const active = room.source?.live ? !liveG.paused : s.playing || s.phase === 'preparing';
     $('playIcon').setAttribute('d', active ? ICON_PAUSE : ICON_PLAY);
     $('bigPlayIcon').setAttribute('d', active ? ICON_PAUSE : ICON_PLAY);
     $('player').classList.toggle('nosrc', !room.source);
     if (!s.playing) wake();
-    $('playBtn').title = active ? 'Herkes için durdur (Boşluk)' : 'Herkes için oynat (Boşluk)';
+    $('playBtn').title = room.source?.live ? (active ? 'Durdur, yalnızca senin için (Boşluk)' : 'Oynat (Boşluk)') : active ? 'Herkes için durdur (Boşluk)' : 'Herkes için oynat (Boşluk)';
     const ov = $('overlay');
     if (s.phase === 'preparing') {
       ov.classList.remove('hidden');
@@ -1270,8 +1379,8 @@
     }
     $('npTitle').textContent = src.title || hostOf(src.url) || 'Video';
     const s = room.state;
-    const phase = { preparing: 'Herkes hazırlanıyor', playing: 'Oynatılıyor', paused: 'Duraklatıldı', ended: 'Bitti', idle: 'Hazır' }[s.phase] || '';
-    $('npSub').textContent = `${phase}${s.reason && s.phase !== 'playing' ? ` · ${s.reason}` : ''} · Kaynak: ${hostOf(src.url)}`;
+    const phase = { preparing: 'Herkes hazırlanıyor', playing: 'Oynatılıyor', paused: 'Duraklatıldı', ended: 'Bitti', idle: 'Hazır', live: 'Canlı yayın, herkes kendi yerinde' }[s.phase] || '';
+    $('npSub').textContent = `${phase}${s.reason && s.phase !== 'playing' && s.phase !== 'live' ? ` · ${s.reason}` : ''} · Kaynak: ${hostOf(src.url)}`;
     const lvl = hls?.levels?.[hls.currentLevel];
     const mine = lvl ? `${lvl.height}p` : video.videoHeight ? `${video.videoHeight}p` : '…';
     const drift = Math.abs(Math.round(lastDrift * 1000));
@@ -1291,7 +1400,7 @@
     $('timeText').textContent = `${fmt(t)} / ${fmt(dur)}`;
     if (room.source?.live) {
       // Canlı ucunun ~10 sn yakınındaysak "Canlı", daha gerideysek "Canlıya dön"
-      const behind = (stats?.live?.at ?? dur) - t > 10;
+      const behind = liveLatency() > 10;
       const lb = $('liveBadge');
       lb.classList.toggle('behind', behind);
       lb.textContent = I18N.T(behind ? 'Canlıya dön' : 'Canlı');
@@ -1347,18 +1456,35 @@
   // ------------------------------------------------------------------ kontroller
   const togglePlay = () => {
     if (!room.source) return;
+    if (room.source.live) {
+      // Canlıda durdurmak kişisel; durduran kendi yerinde kalır
+      liveG.paused = !liveG.paused;
+      if (liveG.paused) {
+        liveG.follow = false;
+        video.pause();
+      } else video.play().catch(() => {});
+      return renderState();
+    }
     const s = room.state;
     send({ type: 'control', action: s.playing || s.phase === 'preparing' ? 'pause' : 'play' });
   };
   const seekTo = (pos) => {
     const dur = room.source?.duration || video.duration || 0;
-    const max = room.source?.live ? stats?.live?.at ?? dur : dur ? dur - 0.5 : pos;
-    send({ type: 'control', action: 'seek', position: Math.max(0, Math.min(pos, max)) });
+    if (room.source?.live) {
+      // Canlıda atlamak kişisel; ucun yakınına atlayan yeniden canlıyı takip eder
+      const edge = liveEdge();
+      const p = Math.max(0, Math.min(pos, edge));
+      liveG.follow = edge - p < 10;
+      video.currentTime = p;
+      return;
+    }
+    send({ type: 'control', action: 'seek', position: Math.max(0, Math.min(pos, dur ? dur - 0.5 : pos)) });
   };
-  $('liveBadge').onclick = () => room.source?.live && seekTo(stats?.live?.at ?? Infinity);
+  $('liveBadge').onclick = () => room.source?.live && goLive();
   $('playBtn').onclick = togglePlay;
-  $('back10').onclick = () => seekTo(expectedPos() - 10);
-  $('fwd10').onclick = () => seekTo(expectedPos() + 10);
+  const curPos = () => (room.source?.live ? video.currentTime : expectedPos());
+  $('back10').onclick = () => seekTo(curPos() - 10);
+  $('fwd10').onclick = () => seekTo(curPos() + 10);
   const seekEl = $('seek');
   const posFromEvent = (e) => {
     const r = seekEl.getBoundingClientRect();
@@ -1439,7 +1565,7 @@
       showSkip(side);
       lastTapAt = now;
       clearTimeout(skipTimer);
-      skipTimer = setTimeout(() => { seekTo(expectedPos() + pendingSkip); pendingSkip = 0; }, 550);
+      skipTimer = setTimeout(() => { seekTo(curPos() + pendingSkip); pendingSkip = 0; }, 550);
       return;
     }
     lastTapAt = now;
@@ -1528,8 +1654,8 @@
     if (document.querySelector('dialog[open]')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-    else if (e.key === 'ArrowLeft') seekTo(expectedPos() - 10);
-    else if (e.key === 'ArrowRight') seekTo(expectedPos() + 10);
+    else if (e.key === 'ArrowLeft') seekTo(curPos() - 10);
+    else if (e.key === 'ArrowRight') seekTo(curPos() + 10);
     else if (e.key === 'f') toggleFs();
     else if (e.key === 'm') $('muteBtn').click();
     else if (e.key === 'Escape' && player.classList.contains('pseudo-fs')) setPseudoFs(false);
