@@ -12,7 +12,8 @@
     "testsite": "node scripts/test-site.js",
     "demomedia": "bash scripts/make-demo-media.sh",
     "screenshots": "node scripts/screenshots.js",
-    "ext:pack": "node scripts/pack-extension.js"
+    "ext:pack": "node scripts/pack-extension.js",
+    "fakelive": "bash scripts/fake-live.sh"
   },
   "license": "MIT",
   "dependencies": {

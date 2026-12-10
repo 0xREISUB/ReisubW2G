@@ -111,6 +111,11 @@ export class Room {
     this.broadcast({ type: 'capture', capture: this.capture?.info() || null });
   }
 
+  liveEdgePos() {
+    const src = this.source;
+    return Math.max(0, (src?.duration || 0) - (src?.liveDelay || 6));
+  }
+
   broadcastStats() {
     if (!this.members.size) return;
     const pf = this.source?.prefetch;
@@ -120,6 +125,7 @@ export class Room {
       position: this.position(),
       cache: this.cache.stats(),
       prefetch: pf ? { ...pf } : null,
+      live: this.source?.live ? { edge: this.source.duration, at: this.liveEdgePos() } : null,
       upstream: { ...upstreamStats },
       served: this.served,
       members: this.memberList(),
@@ -209,6 +215,8 @@ export class Room {
   seek(by, pos) {
     const s = this.state;
     pos = Math.max(0, Number(pos) || 0);
+    // Canlıda henüz yayınlanmamış ana atlanamaz: en fazla canlı ucunun birkaç saniye gerisi
+    if (this.source?.live) pos = Math.min(pos, this.liveEdgePos());
     const wasActive = s.playing || s.phase === 'preparing';
     s.position = pos;
     s.updatedAt = Date.now();
@@ -226,7 +234,10 @@ export class Room {
     if (!st || Date.now() - st.at > 4000) return false;
     if (Math.abs((st.currentTime || 0) - this.state.position) > 2) return false;
     if (st.ended || st.bufferedToEnd) return true;
-    return (st.bufferedAhead || 0) >= this.settings.readySeconds;
+    let need = this.settings.readySeconds;
+    // Canlıda ileride ancak yayının ucuna kadar video var
+    if (this.source?.live) need = Math.min(need, Math.max(1, this.source.duration - this.state.position - 2));
+    return (st.bufferedAhead || 0) >= need;
   }
 
   #checkReady() {

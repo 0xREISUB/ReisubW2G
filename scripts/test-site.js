@@ -14,6 +14,8 @@ app.use('/media', (req, res, next) => {
   if (!ref.includes(`:${PORT}`)) return res.status(403).send('Referer gerekli');
   next();
 }, express.static(path.join(ROOT, 'testmedia'), { acceptRanges: true }));
+// Canlı yayın (npm run fakelive): Referer şartı yok, liste önbelleğe alınmasın
+app.use('/live', (req, res, next) => { res.set('cache-control', 'no-store'); next(); }, express.static(path.join(ROOT, 'testmedia/live')));
 app.get('/vendor/hls.js', (req, res) => res.sendFile(path.join(ROOT, 'node_modules/hls.js/dist/hls.min.js')));
 
 const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
@@ -26,9 +28,15 @@ app.get('/', (req, res) => res.send(page('Test Sitesi', `<ul>
   <li><a href="/watch/single">Tek çözünürlüklü HLS (1080p, ses gömülü)</a></li>
   <li><a href="/watch/mp4">MP4 film + harici SRT</a></li>
   <li><a href="/watch/demo">Demo: gün batımı (1080p, EN/TR altyazı)</a></li>
+  <li><a href="/watch/live">Canlı yayın (önce npm run fakelive)</a></li>
   <li><a href="/watch/protected">Korumalı site (iframe + bot tespiti + gizli playlist)</a></li></ul>`)));
 
 mountProtected(app, ROOT, PORT, page);
+
+app.get('/watch/live', (req, res) => res.send(page('Canlı Yayın', `
+  <div class="p"><video id="v" controls muted autoplay></video></div>
+  <script src="/vendor/hls.js"></script>
+  <script>const h = new Hls(); h.loadSource('/live/master.m3u8'); h.attachMedia(document.getElementById('v'));</script>`)));
 
 app.get('/watch/hls', (req, res) => res.send(page('Örnek Film (HLS)', `
   <div class="p"><video id="v"></video><div class="big" id="b"><button class="vjs-big-play-button">▶ Oynat</button></div></div>

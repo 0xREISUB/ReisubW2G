@@ -74,11 +74,18 @@ export function parseMedia(text, baseUrl) {
   let t = 0;
   let seq = 0;
   let targetDuration = 0;
+  let version = 3;
   let endList = false;
   let br = null;
   let nextOffset = 0;
   let mapUrl = null;
   let encrypted = false;
+  // Canlı yayını biriktirirken her segmentle birlikte gereken etiketler (URI'ler mutlak)
+  let keyLine = null;
+  let mapLine = null;
+  let disc = false;
+  let pdt = null;
+  const absUri = (l) => l.replace(/URI="([^"]*)"/, (_, u) => `URI="${abs(u, baseUrl)}"`);
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
@@ -86,6 +93,8 @@ export function parseMedia(text, baseUrl) {
       dur = parseFloat(line.slice(8)) || 0;
     } else if (line.startsWith('#EXT-X-TARGETDURATION:')) {
       targetDuration = Number(line.split(':')[1]) || 0;
+    } else if (line.startsWith('#EXT-X-VERSION:')) {
+      version = Number(line.split(':')[1]) || 3;
     } else if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
       seq = Number(line.split(':')[1]) || 0;
     } else if (line.startsWith('#EXT-X-ENDLIST')) {
@@ -98,17 +107,25 @@ export function parseMedia(text, baseUrl) {
     } else if (line.startsWith('#EXT-X-MAP:')) {
       const a = parseAttrs(line.slice(11));
       if (a.URI) mapUrl = abs(a.URI, baseUrl);
+      mapLine = absUri(line);
     } else if (line.startsWith('#EXT-X-KEY:')) {
       const a = parseAttrs(line.slice(11));
       if (a.METHOD && a.METHOD !== 'NONE') encrypted = true;
+      keyLine = a.METHOD && a.METHOD !== 'NONE' ? absUri(line) : null;
+    } else if (line.startsWith('#EXT-X-DISCONTINUITY') && !line.startsWith('#EXT-X-DISCONTINUITY-')) {
+      disc = true;
+    } else if (line.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) {
+      pdt = line;
     } else if (!line.startsWith('#')) {
-      segments.push({ url: abs(line, baseUrl), duration: dur, start: t, seq: seq++, br });
+      segments.push({ url: abs(line, baseUrl), duration: dur, start: t, seq: seq++, br, key: keyLine, map: mapLine, disc, pdt });
+      disc = false;
+      pdt = null;
       t += dur;
       dur = 0;
       br = null;
     }
   }
-  return { segments, targetDuration, endList, totalDuration: t, mapUrl, encrypted };
+  return { segments, targetDuration, endList, totalDuration: t, mapUrl, encrypted, version };
 }
 
 // Byterange'i "offset-length" biçiminden HTTP Range'e çevirir

@@ -241,6 +241,8 @@
         break;
       case 'stats':
         stats = msg;
+        // Canlı yayında süre büyür: sunucunun biriktirdiği kadar
+        if (msg.live && room.source?.live) room.source.duration = msg.live.edge;
         room.members = msg.members;
         renderMembers();
         renderStats();
@@ -1287,6 +1289,13 @@
     const dur = room.source?.duration || (Number.isFinite(video.duration) ? video.duration : 0);
     const t = room.source ? (video.readyState ? video.currentTime : expectedPos()) : 0;
     $('timeText').textContent = `${fmt(t)} / ${fmt(dur)}`;
+    if (room.source?.live) {
+      // Canlı ucunun ~10 sn yakınındaysak "Canlı", daha gerideysek "Canlıya dön"
+      const behind = (stats?.live?.at ?? dur) - t > 10;
+      const lb = $('liveBadge');
+      lb.classList.toggle('behind', behind);
+      lb.textContent = I18N.T(behind ? 'Canlıya dön' : 'Canlı');
+    }
     if (dur > 0) {
       const p = (x) => `${Math.max(0, Math.min(100, (x / dur) * 100))}%`;
       if (!$('seek').classList.contains('drag')) $('progBar').style.width = p(t);
@@ -1343,8 +1352,10 @@
   };
   const seekTo = (pos) => {
     const dur = room.source?.duration || video.duration || 0;
-    send({ type: 'control', action: 'seek', position: Math.max(0, Math.min(pos, dur ? dur - 0.5 : pos)) });
+    const max = room.source?.live ? stats?.live?.at ?? dur : dur ? dur - 0.5 : pos;
+    send({ type: 'control', action: 'seek', position: Math.max(0, Math.min(pos, max)) });
   };
+  $('liveBadge').onclick = () => room.source?.live && seekTo(stats?.live?.at ?? Infinity);
   $('playBtn').onclick = togglePlay;
   $('back10').onclick = () => seekTo(expectedPos() - 10);
   $('fwd10').onclick = () => seekTo(expectedPos() + 10);

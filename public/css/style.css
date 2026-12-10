@@ -184,7 +184,10 @@ body.noscroll { overflow: hidden; }
 #playBtn svg { fill: currentColor; stroke: none; width: 22px; height: 22px; }
 #vol { width: 84px; }
 .time { font-variant-numeric: tabular-nums; font-size: 13px; margin-left: 8px; color: #dfe3ee; }
-.livebadge { background: var(--coral); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; margin-left: 6px; }
+.livebadge { background: var(--coral); color: #fff; font: inherit; font-size: 11px; font-weight: 700; padding: 2px 7px; border: 1px solid var(--coral); border-radius: 4px; margin-left: 6px; cursor: pointer; }
+.livebadge.behind { background: transparent; color: var(--coral); }
+.livebadge.behind:hover { background: var(--coral); color: #fff; }
+.livebadge:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 .popover {
   position: absolute; right: 14px; bottom: 74px; width: 320px; z-index: 6; display: flex; flex-direction: column; gap: 12px;

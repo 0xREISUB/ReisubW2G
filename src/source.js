@@ -2,6 +2,7 @@
 import { parseMaster, parseMedia, isMaster, rewritePlaylist, resLabel } from './playlist.js';
 import { upstreamFetch, upstreamText, probeSize, sanitizeHeaders } from './upstream.js';
 import { Ladder } from './ladder.js';
+import { LiveList } from './live.js';
 import { mergeSegmentedVtt, anyToCues, toVtt, guessLang, LANG_NAMES } from './subtitles.js';
 
 // Segmentin başına eklenmiş sahte başlığı (PNG/JPEG/GIF vb.) atıp gerçek TS/fMP4 verisini bulur
@@ -83,6 +84,7 @@ export class Source {
       title: this.room.capture?.pageTitle || '',
       duration: this.duration,
       live: this.live,
+      liveDelay: this.liveDelay || 0,
       ladder: this.ladder ? this.ladder.rungs.map((r) => r.height) : [],
       variants: this.variants.map((v) => ({ height: v.height, width: v.width, bandwidth: v.bandwidth, codecs: v.codecs })),
       best: this.kind === 'file' ? 'Orijinal dosya' : this.variants[0] ? resLabel(this.variants[0].height) : '?',
@@ -103,8 +105,9 @@ export class Source {
       if (this.candidate.inlineText) n('info', 'Gizli playlist kullanılıyor', 'Sayfanın bellekte oluşturduğu m3u8 sunucuya alındı; göreli yollar çerçeve adresine göre çözülüyor');
       this.url = finalUrl;
       this.masterRaw = text;
+      let m = null;
       if (isMaster(text)) {
-        const m = parseMaster(text, finalUrl);
+        m = parseMaster(text, finalUrl);
         this.variants = m.variants;
         const best = m.variants[0];
         n('success', 'En yüksek çözünürlük seçildi', `${m.variants.length} varyant: ${m.variants.map((v) => resLabel(v.height)).join(', ')} → ön-yükleme ${resLabel(best.height)} (${(best.bandwidth / 1e6).toFixed(1)} Mbps)`);
@@ -135,6 +138,7 @@ export class Source {
       const v = this.tracks[0]?.list;
       this.duration = v?.totalDuration || this.duration;
       this.live = v ? !v.endList : false;
+      if (this.live) await this.#goLive(m);
       if (v?.encrypted) n('info', 'Şifreli segmentler (AES-128)', 'Anahtar da proxy üzerinden iletilecek');
       await this.#buildLadder();
     } else {
@@ -185,9 +189,88 @@ export class Source {
     if (list.mapUrl) this.segInfo.set(list.mapUrl, { t: -1, track });
   }
 
+  // ---- Canlı yayın ----
+  // Kaynağın kayan penceresi yerine oda açıldığından beri büyüyen listeler. Bütün kaliteler ve ses
+  // parçaları aynı sıra numarasından başlar; 0. saniye yayının en güncel anının birkaç segment gerisi.
+  async #goLive(m) {
+    this.liveLists = new Map();
+    const best = m?.variants[0];
+    const vUrl = best ? best.url : this.url;
+    const vll = await this.#liveList(vUrl, null, 'video');
+    if (!vll.segments.length) throw new Error('Canlı yayın listesi boş');
+    this.liveBase = { seq: vll.segments[0].seq };
+    const defAudio = this.audios.find((a) => a.default) || this.audios[0];
+    const others = new Set([...(m?.variants || []).map((x) => x.url), ...(m?.media || []).filter((x) => x.type === 'AUDIO' && x.url).map((x) => x.url)]);
+    others.delete(vUrl);
+    await Promise.allSettled([...others].map((u) => this.#liveList(u, this.liveBase, u === defAudio?.url ? 'audio' : 'other')));
+    this.tracks = [{ name: 'video', url: vUrl, list: vll }];
+    const all = defAudio?.url && this.liveLists.get(defAudio.url);
+    if (all?.loaded) this.tracks.push({ name: 'audio', url: defAudio.url, list: all });
+    this.duration = vll.totalDuration;
+    // hls.js canlıda en güncel anın ~3 segment gerisinde durur; oda da en fazla bu kadar ileri gidebilir
+    this.liveDelay = Math.max(6, 3 * (vll.targetDuration || 2));
+    const hlsSubs = this.subtitles.filter((x) => x.origin === 'hls').length;
+    if (hlsSubs) this.subtitles = this.subtitles.filter((x) => x.origin !== 'hls');
+    this.room.notify('success', 'Canlı yayın', `Yayın odaya açıldığı andan itibaren biriktiriliyor: herkes aynı anı izler, geri sarılabilir.${hlsSubs ? ' · Yayının kendi altyazıları canlıda kullanılamıyor' : ''}`);
+  }
+
+  async #liveList(url, base, track = 'other') {
+    let ll = this.liveLists.get(url);
+    if (!ll) {
+      ll = new LiveList(url);
+      ll.track = track;
+      this.liveLists.set(url, ll);
+    }
+    await this.#refreshLive(ll, base);
+    return ll;
+  }
+
+  #refreshLive(ll, base = this.liveBase) {
+    ll.refreshing ||= (async () => {
+      const r = await upstreamText(ll.url, this.headers);
+      if (!r.text.trimStart().startsWith('#EXTM3U')) throw new Error('canlı liste m3u8 değil');
+      const added = ll.merge(parseMedia(r.text, r.finalUrl), base);
+      ll.refreshedAt = Date.now();
+      ll.fails = 0;
+      const tr = this.tracks.find((t) => t.list === ll);
+      for (const x of ll.segments.slice(ll.segments.length - added)) this.segInfo.set(segKey(x.url, x.br), { t: x.start, dur: x.duration, track: tr?.name || ll.track });
+      if (ll.mapUrl) this.segInfo.set(ll.mapUrl, { t: -1 });
+    })()
+      .catch((e) => {
+        ll.refreshedAt = Date.now();
+        ll.fails = (ll.fails || 0) + 1;
+        throw e;
+      })
+      .finally(() => { ll.refreshing = null; });
+    return ll.refreshing;
+  }
+
+  #liveTick() {
+    const vll = this.tracks[0]?.list;
+    for (const ll of this.liveLists.values()) {
+      if (ll.endList) continue;
+      const every = Math.max(1.5, (ll.targetDuration || 2) * 0.8) * 1000 * Math.min(8, 2 ** (ll.fails || 0));
+      if (Date.now() - (ll.refreshedAt || 0) < every) continue;
+      this.#refreshLive(ll).catch((e) => {
+        if (ll === vll && ll.fails === 3) this.room.notify('warn', 'Canlı yayın listesi alınamıyor', e.message);
+      });
+    }
+    this.duration = vll.totalDuration;
+    if (vll.endList) {
+      this.live = false;
+      this.room.notify('info', 'Canlı yayın bitti', `Kaydedilen ${fmtTime(this.duration)} izlenebilir (tamponda kalan kadarı)`);
+      this.room.broadcastSource();
+    }
+  }
+
   async switchAudio(url) {
     const tr = this.tracks.find((t) => t.name === 'audio');
     if (!tr || tr.url === url) return;
+    if (this.liveLists) {
+      if (!this.liveLists.has(url)) return;
+      Object.assign(tr, { url, list: await this.#liveList(url) });
+      return;
+    }
     await this.#loadTrack('audio', url).catch((e) => this.room.notify('error', 'Ses parçası yüklenemedi', e.message));
     this.room.notify('info', 'Ön-yükleme sesi değişti', 'Sunucu tamponu artık oda varsayılan ses parçasını dolduruyor');
   }
@@ -201,6 +284,7 @@ export class Source {
   masterPlaylist() {
     const text = this.masterRaw;
     const map = (u, k, br) => this.proxyUrl(u, k, br);
+    if (this.liveLists && !isMaster(text)) return rewritePlaylist(this.tracks[0].list.text(), this.url, map);
     if (!this.ladder) return rewritePlaylist(text, this.url, map, { dropSubtitles: true });
     const l = this.ladder;
     if (isMaster(text)) {
@@ -219,6 +303,11 @@ export class Source {
   }
 
   async mediaPlaylist(url) {
+    const ll = this.liveLists?.get(url);
+    if (ll) {
+      if (!ll.loaded) await this.#refreshLive(ll);
+      return rewritePlaylist(ll.text(), url, (u, k, br) => this.proxyUrl(u, k, br));
+    }
     const cached = this.playlistText.get(url);
     const ttl = this.live ? 1500 : Infinity;
     let text;
@@ -369,15 +458,7 @@ export class Source {
 
   async #tick() {
     if (this.stopped) return;
-    if (this.live) {
-      // Canlı yayında listeleri tazele
-      for (const tr of this.tracks) {
-        if (Date.now() - (tr.refreshed || 0) > Math.max(2, tr.list.targetDuration) * 1000) {
-          tr.refreshed = Date.now();
-          await this.#loadTrack(tr.name, tr.url).catch(() => {});
-        }
-      }
-    }
+    if (this.live && this.liveLists) this.#liveTick();
     const { pos, plans } = this.#plan();
     const budget = this.cache.maxBytes * 0.92;
     let totalAheadBytes = 0;
@@ -490,7 +571,8 @@ export class Source {
       pf.smallWarned = true;
       n('warn', 'Tampon bu video için küçük', `${(this.cache.maxBytes / MB).toFixed(0)} MB sadece ~${fmtTime(pf.aheadSec)} ileriye yetiyor (yüksek bitrate). Sunucuda CACHE_MB değerini artırabilirsin.`);
     }
-    const low = playing && !allDone && !budgetFull && pf.aheadSec < 30 && now - pf.startedAt > 20000;
+    const lowAt = this.live ? Math.min(30, this.duration - (pf.position || 0) - 3 * (this.tracks[0]?.list.targetDuration || 2)) : 30;
+    const low = playing && !allDone && !budgetFull && pf.aheadSec < lowAt && now - pf.startedAt > 20000;
     if (!low) {
       pf.lowSince = 0;
       if (pf.unhealthy && pf.aheadSec > 60) {
