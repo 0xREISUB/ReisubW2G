@@ -28,6 +28,7 @@ export function unwrapMedia(buf) {
   return none;
 }
 
+const REFUSE_MS = 20000; // geri çevrilen parçayı yeniden denemeden önce bekleme
 const CHUNK = 2 * 1024 * 1024; // MP4 için parça boyutu
 const CONCURRENCY = 4;
 const MB = 1024 * 1024;
@@ -66,6 +67,10 @@ export class Source {
     };
     this.rateWin = [];
     this.cooling = new Map(); // ön-yüklemede başarısız parça -> { n, until }: kuyruğu tıkamasın
+    // Kaynağın 401/403 ile geri çevirdiği parçalar kısa süre hatırlanır: izleyicilerin oynatıcıları aynı
+    // parçayı art arda yeniden denediğinde kaynağa gidilmez (CDN'lerin çok-istek korumasını tetikler)
+    this.refused = new Map(); // anahtar -> { until, err }
+    this.listUse = new Map(); // canlı: izleyicilerin istediği liste adresi -> son istek zamanı
     // Eklentinin, site sekmesi açıkken ilettiği güncel başlıklar (sunucu adına göre) ve adresler
     this.hostHeaders = new Map(); // host -> { cookie, referer, ... }
     this.fetchUrl = new Map(); // ilk adres -> aynı yoldaki güncel adres
@@ -336,6 +341,7 @@ export class Source {
     if (!err) {
       if (this.denied) {
         this.denied = 0;
+        this.refused.clear(); // kaynak yeniden veriyor: reddedilenler de hemen denensin
         this.room.notify('success', 'Yayın sitesine erişim geri geldi', 'Parçalar yeniden alınıyor');
       }
       this.denyCount = 0;
@@ -343,12 +349,18 @@ export class Source {
     }
     if (err.status !== 401 && err.status !== 403) return;
     const now = Date.now();
+    // Her ret döneminin ilk cevabını kaydet: bir sonraki seferde nedeni görülebilsin
+    if (err.info && !this.denied && now - (this.denyInfoAt || 0) > 120000) {
+      this.denyInfoAt = now;
+      const h = Object.entries(err.info.headers).map(([k, v]) => `${k}: ${v}`).join(' · ');
+      this.room.notify('debug', `Kaynak HTTP ${err.status} cevabı`, `${h || 'başlık yok'}${err.info.body ? ` — "${err.info.body}"` : ''}`.slice(0, 600));
+    }
     this.denyCount = (now - (this.lastDenyAt || 0) < 30000 ? this.denyCount || 0 : 0) + 1;
     this.lastDenyAt = now;
     if (this.denyCount >= 3 && !this.denied) {
       this.denied = now;
-      // Canlı TV yayınları reklam aralarında internete parça vermeyebiliyor (TRT'de ~10 dk arayla 2-3 dk)
-      if (this.live) this.room.notify('warn', 'Yayın sitesi parçaları vermiyor', `Kaynak sunucu HTTP ${err.status} veriyor. Canlı yayında bu çoğunlukla reklam arasıdır ve birkaç dakikada kendiliğinden geçer. 5 dakikadan uzun sürerse video sayfasını yenileyip eklentiden yeniden gönder.`);
+      // Canlı yayın CDN'leri (TRT: CloudFront) aynı adresten gelen fazla isteği bir süre geri çevirebiliyor
+      if (this.live) this.room.notify('warn', 'Yayın sitesi parçaları vermiyor', `Kaynak sunucu HTTP ${err.status} ile isteklerimizi geri çeviriyor; büyük ihtimalle çok istek koruması. Sunucu istekleri seyreltiyor, genellikle birkaç dakikada kendiliğinden düzelir. 5 dakikadan uzun sürerse video sayfasını yenileyip eklentiden yeniden gönder.`);
       else this.room.notify('error', 'Yayın sitesi erişimi kesti', `Kaynak sunucu HTTP ${err.status} veriyor: sitenin oturumu kapanmış ya da süresi dolmuş olabilir. Video sayfasını yenileyip eklentiden yeniden gönder. İzlerken o sekmeyi açık tutmak kesilmeyi önleyebilir.`);
     }
   }
@@ -383,6 +395,7 @@ export class Source {
   async mediaPlaylist(url) {
     const ll = this.liveLists?.get(url);
     if (ll) {
+      this.listUse.set(url, Date.now());
       if (!ll.loaded) await this.#refreshLive(ll);
       return rewritePlaylist(ll.text(), url, (u, k, br) => this.proxyUrl(u, k, br));
     }
@@ -404,13 +417,20 @@ export class Source {
   async segment(url, br) {
     const key = segKey(url, br);
     const meta = this.segInfo.get(key) || { t: -1 }; // bilinmeyen (anahtar vb.) korunur
+    const ref = this.refused.get(key);
+    if (ref && ref.until > Date.now() && !this.cache.map.has(key)) throw ref.err;
     return this.cache.getOrFetch(
       key,
       async () => {
         const r = await upstreamFetch(this.#real(url), this.#hdr(url), { range: br }).catch((e) => {
+          if (e.status === 401 || e.status === 403) {
+            this.refused.set(key, { until: Date.now() + REFUSE_MS, err: e });
+            if (this.refused.size > 500) for (const [k, v] of this.refused) if (v.until < Date.now()) this.refused.delete(k);
+          }
           this.noteUpstream(e);
           throw e;
         });
+        this.refused.delete(key);
         this.#rate(r.buf.length);
         this.noteUpstream(null);
         const encrypted = this.tracks.some((t) => t.list.encrypted);
@@ -513,9 +533,11 @@ export class Source {
     const pos = this.room.position();
     const plans = [];
     if (this.kind === 'hls') {
-      const audioShare = this.tracks.length > 1 ? 0.12 : 0;
-      for (const tr of this.tracks) {
-        const share = tr.name === 'audio' ? audioShare : 1 - audioShare;
+      const tracks = this.liveLists ? this.#liveTracks() : this.tracks;
+      const audioShare = tracks.some((t) => t.name === 'audio') ? 0.12 : 0;
+      const nVideo = tracks.filter((t) => t.name !== 'audio').length || 1;
+      for (const tr of tracks) {
+        const share = tr.name === 'audio' ? audioShare : (1 - audioShare) / nVideo;
         const segs = tr.list.segments;
         let idx = segs.findIndex((s) => s.start + s.duration > pos);
         if (idx < 0) idx = segs.length;
@@ -536,6 +558,24 @@ export class Source {
       plans.push({ track: 'file', share: 1, items, total: n });
     }
     return { pos, plans };
+  }
+
+  // Canlıda ileriye indirilecek bir şey yok, en yeni parça gelir gelmez indirilir. Kimsenin izlemediği
+  // kaliteyi de indirmek kaynağa giden isteği boşuna katlar; sadece izleyicilerin son 30 sn'de istediği
+  // listeler (ve sunucuda küçültülen kalitelerin kaynağı) indirilir. Henüz kimse yoksa en yüksek kalite.
+  #liveTracks() {
+    const now = Date.now();
+    const used = (url) => now - (this.listUse.get(url) || 0) < 30000;
+    const video = this.tracks.find((t) => t.name === 'video');
+    const out = [];
+    if (video && (!this.listUse.size || used(video.url) || now - (this.txUsedAt || 0) < 30000)) out.push(video);
+    for (const [url, ll] of this.liveLists) {
+      if (url === video?.url || ll.track === 'audio' || !used(url)) continue;
+      out.push({ name: 'other', url, list: ll });
+    }
+    const audio = this.tracks.find((t) => t.name === 'audio');
+    if (audio) out.push(audio);
+    return out;
   }
 
   async #tick() {
@@ -580,7 +620,7 @@ export class Source {
           budgetFull = true;
           break;
         }
-        if (!this.cache.inflight.has(it.key) && !((this.cooling.get(it.key)?.until || 0) > Date.now())) queue.push(it);
+        if (!this.cache.inflight.has(it.key) && !((this.cooling.get(it.key)?.until || 0) > Date.now()) && !((this.refused.get(it.key)?.until || 0) > Date.now())) queue.push(it);
         ahead += avg; // planlanan
       }
       if (!trackDone) allDone = false;

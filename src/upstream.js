@@ -36,6 +36,17 @@ export async function upstreamFetch(url, headers, { range, timeoutMs = 30000, re
       if (!res.ok) {
         const err = new Error(`HTTP ${res.status}`);
         err.status = res.status;
+        // Reddin kimden geldiğini anlamak için (CDN güvenlik kuralı mı, site mi): başlıklar ve gövdenin başı
+        if (res.status === 401 || res.status === 403) {
+          const body = await res.text().catch(() => '');
+          const pick = ['server', 'x-cache', 'x-amz-cf-pop', 'x-amzn-waf-action', 'cf-ray', 'cf-mitigated', 'content-type', 'retry-after'];
+          err.info = {
+            headers: Object.fromEntries(pick.map((k) => [k, res.headers.get(k)]).filter(([, v]) => v)),
+            body: body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240),
+          };
+        } else {
+          try { await res.body?.cancel(); } catch {}
+        }
         throw err;
       }
       const buf = Buffer.from(await res.arrayBuffer());

@@ -19,6 +19,8 @@ app.use('/media', (req, res, next) => {
 // testmedia/live/.deny dosyası varken parçalar 403 verir (site oturumu kesilmiş gibi)
 app.use('/live', (req, res, next) => {
   res.set('cache-control', 'no-store');
+  // Sayaç: kaynağa kaç parça isteği geldiğini görmek için (W2G_TEST_LOG=1)
+  if (process.env.W2G_TEST_LOG && req.path.endsWith('.ts')) console.log(`seg ${req.path}`);
   if (req.path.endsWith('.ts') && fs.existsSync(path.join(ROOT, 'testmedia/live/.deny'))) return res.status(403).send('yasak');
   next();
 }, express.static(path.join(ROOT, 'testmedia/live')));

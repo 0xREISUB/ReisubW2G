@@ -147,6 +147,7 @@ export class Ladder {
     const list = this.list;
     const seg = list?.segments[i];
     if (!r || !seg) throw new Error('Segment yok');
+    this.src.txUsedAt = Date.now();
     const res = await this.#get(r, list, i, true);
     for (let k = 1; k <= AHEAD; k++) if (list.segments[i + k]) this.#get(r, list, i + k, false).catch(() => {});
     return res;
