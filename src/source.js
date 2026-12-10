@@ -45,6 +45,8 @@ export class Source {
     this.room = room;
     this.cache = room.cache;
     this.kind = cand.kind; // 'hls' | 'file'
+    // Aynı odada yeni kaynak gelince oynatma adresi aynı kalır; oynatıcı bunu görüp yeniden yüklensin
+    this.sid = Math.random().toString(36).slice(2, 10);
     this.url = cand.url;
     this.headers = sanitizeHeaders(cand.headers);
     this.candidate = cand;
@@ -63,6 +65,7 @@ export class Source {
       fetched: 0, failed: 0, lastMilestone: 0, budgetFull: false,
     };
     this.rateWin = [];
+    this.cooling = new Map(); // ön-yüklemede başarısız parça -> { n, until }: kuyruğu tıkamasın
     this.active = 0;
     this.stopped = false;
     this.cache.scorer = (meta) => this.#score(meta);
@@ -91,6 +94,7 @@ export class Source {
       audios: this.audios.map(({ url, ...a }) => a),
       subtitles: this.subtitles.map(({ url, text, cues, building, headers, vtt, ...s }) => ({ ...s, ready: !!cues })),
       size: this.size || 0,
+      sid: this.sid,
       playUrl: this.kind === 'hls' ? `/hls/${this.room.id}/master.m3u8` : `/file/${this.room.id}/media`,
     };
   }
@@ -244,6 +248,7 @@ export class Source {
       .catch((e) => {
         ll.refreshedAt = Date.now();
         ll.fails = (ll.fails || 0) + 1;
+        this.noteUpstream(e);
         throw e;
       })
       .finally(() => { ll.refreshing = null; });
@@ -279,6 +284,29 @@ export class Source {
     }
     await this.#loadTrack('audio', url).catch((e) => this.room.notify('error', 'Ses parçası yüklenemedi', e.message));
     this.room.notify('info', 'Ön-yükleme sesi değişti', 'Sunucu tamponu artık oda varsayılan ses parçasını dolduruyor');
+  }
+
+  // ---- Erişim reddi ----
+  // Kaynak art arda 401/403 verirse (site oturumu kapanmış ya da süresi dolmuş) ham hatalar yerine tek uyarı.
+  // Başarılı bir parça gelince uyarı kalkar.
+  noteUpstream(err) {
+    if (!err) {
+      if (this.denied) {
+        this.denied = 0;
+        this.room.notify('success', 'Yayın sitesine erişim geri geldi', 'Parçalar yeniden alınıyor');
+      }
+      this.denyCount = 0;
+      return;
+    }
+    if (err.status !== 401 && err.status !== 403) return;
+    const now = Date.now();
+    this.denyCount = (now - (this.lastDenyAt || 0) < 30000 ? this.denyCount || 0 : 0) + 1;
+    this.lastDenyAt = now;
+    if (this.denyCount >= 3 && !this.denied) {
+      this.denied = now;
+      this.room.notify('error', 'Yayın sitesi erişimi kesti',
+        `Kaynak sunucu HTTP ${err.status} veriyor: sitenin oturumu kapanmış ya da süresi dolmuş olabilir. Video sayfasını yenileyip eklentiden yeniden gönder. İzlerken o sekmeyi açık tutmak kesilmeyi önleyebilir.`);
+    }
   }
 
   // ---- HLS proxy ----
@@ -335,8 +363,12 @@ export class Source {
     return this.cache.getOrFetch(
       key,
       async () => {
-        const r = await upstreamFetch(url, this.headers, { range: br });
+        const r = await upstreamFetch(url, this.headers, { range: br }).catch((e) => {
+          this.noteUpstream(e);
+          throw e;
+        });
         this.#rate(r.buf.length);
+        this.noteUpstream(null);
         const encrypted = this.tracks.some((t) => t.list.encrypted);
         if (encrypted || meta.t < 0) return { buf: r.buf, type: r.type };
         const u = unwrapMedia(r.buf);
@@ -504,7 +536,7 @@ export class Source {
           budgetFull = true;
           break;
         }
-        if (!this.cache.inflight.has(it.key)) queue.push(it);
+        if (!this.cache.inflight.has(it.key) && !((this.cooling.get(it.key)?.until || 0) > Date.now())) queue.push(it);
         ahead += avg; // planlanan
       }
       if (!trackDone) allDone = false;
@@ -549,11 +581,18 @@ export class Source {
       const p = it.chunk !== undefined ? this.chunk(it.chunk) : this.segment(it.url, it.br);
       p.then(({ cached }) => {
         if (!cached) pf.fetched++;
+        this.cooling.delete(it.key);
       })
         .catch((e) => {
           pf.failed++;
+          // Tekrar denemeyi geciktir; canlıda kaynağın sildiği parça bir daha gelmez
+          const c = this.cooling.get(it.key) || { n: 0 };
+          c.n++;
+          c.until = this.live && (e.status === 404 || e.status === 410) ? Infinity : Date.now() + Math.min(60000, 1000 * 2 ** c.n);
+          this.cooling.set(it.key, c);
           pf.lastFailAt = Date.now();
           pf.lastErr = e.message;
+          if (this.denied && (e.status === 401 || e.status === 403)) return; // tek uyarı yeterli
           if (Date.now() - (pf.lastErrNotify || 0) > 30000) {
             pf.lastErrNotify = Date.now();
             this.room.notify('error', 'Ön-yükleme hatası', `${e.message} — ${(it.url || this.url).slice(0, 120)}`);

@@ -1,5 +1,6 @@
 // Yakalamayı denemek için sahte bir "film sitesi": oynatıcı tıklayınca başlar,
 // medya sunucusu Referer başlığı ister (başlık aktarımını test eder).
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -15,7 +16,12 @@ app.use('/media', (req, res, next) => {
   next();
 }, express.static(path.join(ROOT, 'testmedia'), { acceptRanges: true }));
 // Canlı yayın (npm run fakelive): Referer şartı yok, liste önbelleğe alınmasın
-app.use('/live', (req, res, next) => { res.set('cache-control', 'no-store'); next(); }, express.static(path.join(ROOT, 'testmedia/live')));
+// testmedia/live/.deny dosyası varken parçalar 403 verir (site oturumu kesilmiş gibi)
+app.use('/live', (req, res, next) => {
+  res.set('cache-control', 'no-store');
+  if (req.path.endsWith('.ts') && fs.existsSync(path.join(ROOT, 'testmedia/live/.deny'))) return res.status(403).send('yasak');
+  next();
+}, express.static(path.join(ROOT, 'testmedia/live')));
 app.get('/vendor/hls.js', (req, res) => res.sendFile(path.join(ROOT, 'node_modules/hls.js/dist/hls.min.js')));
 
 const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>

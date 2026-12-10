@@ -379,7 +379,7 @@ export class Room {
     this.broadcastSource();
     this.broadcast({ type: 'defaults', defaults: this.defaults });
     this.broadcastState();
-    this.notify('success', 'Video hazır', `${[src.summary().best, src.audios.length && `${src.audios.length} ses`, src.subtitles.length && `${src.subtitles.length} altyazı`].filter(Boolean).join(' · ')} — ▶ ile herkes birlikte başlar`);
+    this.notify('success', 'Video hazır', `${[src.summary().best, src.audios.length && `${src.audios.length} ses`, src.subtitles.length && `${src.subtitles.length} altyazı`].filter(Boolean).join(' · ')} — ${src.live ? 'canlı yayın herkeste kendiliğinden başlar' : '▶ ile herkes birlikte başlar'}`);
     src.startPrefetch();
   }
 

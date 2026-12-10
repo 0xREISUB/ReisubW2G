@@ -45,8 +45,12 @@
   let stats = null;
   let hls = null;
   let loadedPlayUrl = null;
+  // Oynatma adresi odaya bağlı; kaynak değişince sid değişir ve oynatıcı yeniden yüklenir
+  const playKey = (src) => `${src.playUrl}#${src.sid || ''}`;
   const clock = { offset: 0, rtt: 0, samples: [] };
   let stalledSince = null;
+  // Canlı yayında kişisel oynatma durumu (aşağıda liveLoop)
+  const liveG = { follow: true, paused: false, capH: null, lastStep: 0, okSince: 0, lagSince: 0, minAuto: 0 };
   let lastError = '';
   let autoplayBlocked = false;
   const subCache = new Map();
@@ -212,7 +216,7 @@
         renderRole();
         break;
       case 'source': {
-        const wasNew = msg.source && msg.source.playUrl !== loadedPlayUrl;
+        const wasNew = msg.source && playKey(msg.source) !== loadedPlayUrl;
         room.source = msg.source;
         applySource();
         if (wasNew && $('addModal').open) setTimeout(() => closeModal('addModal'), 1200);
@@ -437,13 +441,13 @@
     $('liveBadge').classList.toggle('hidden', !src?.live);
     renderNowbar();
     if (!src) return;
-    if (src.playUrl !== loadedPlayUrl) loadPlayer(src);
+    if (playKey(src) !== loadedPlayUrl) loadPlayer(src);
     renderAvMenu();
     applyTrackPrefs();
   }
 
   function loadPlayer(src) {
-    loadedPlayUrl = src.playUrl;
+    loadedPlayUrl = playKey(src);
     Object.assign(liveG, { follow: true, paused: false, capH: null, lastStep: 0, okSince: 0, lagSince: 0, minAuto: 0 });
     if (hls) { hls.destroy(); hls = null; }
     subCache.clear();
@@ -482,6 +486,7 @@
         renderNowbar();
         localNotify('debug', `Çözünürlük ${l?.height}p`, `${hls.autoLevelEnabled ? 'otomatik' : 'elle'}, ${(l?.bitrate / 1e6).toFixed(1)} Mbit/s`);
       });
+      hls.on(Hls.Events.LEVELS_UPDATED, () => { applyQualityPref(false); });
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => { renderAvMenu(); applyTrackPrefs(); });
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (e, d) => {
         const t = hls.audioTracks[d.id];
@@ -511,12 +516,28 @@
   const isTxLevel = (l) => /\/tx\.m3u8/.test(l.uri || (Array.isArray(l.url) ? l.url[0] : l.url) || '');
   const qTag = (h) => (h >= 2160 ? '4K' : h >= 1440 ? '2K' : h >= 720 ? 'HD' : '');
   function buildQualityMenu() { renderQuality(); }
-  function applyQualityPref() {
+  // Seçilen yükseklikteki en iyi kalite: kaynağın kendisi sunucunun küçülttüğüne, yüksek bitrate düşüğe tercih edilir
+  function levelFor(h) {
+    if (!hls) return -1;
+    const c = hls.levels.map((l, i) => ({ l, i })).filter((x) => x.l.height === h)
+      .sort((a, b) => isTxLevel(a.l) - isTxLevel(b.l) || (b.l.bitrate || 0) - (a.l.bitrate || 0))[0];
+    return c ? c.i : -1;
+  }
+  // immediate: tamponu atıp hemen geç (kullanıcı seçince); değilse sıradaki parçadan itibaren
+  function applyQualityPref(immediate = true) {
     if (!hls) return renderQuality();
-    if (prefs.quality === 'auto') hls.currentLevel = -1;
-    else hls.currentLevel = hls.levels.findIndex((l) => l.height === Number(prefs.quality));
+    const want = prefs.quality === 'auto' ? -1 : levelFor(Number(prefs.quality));
+    if (immediate) hls.currentLevel = want;
+    else hls.nextLevel = want;
     renderQuality();
   }
+  // Seçim kendiliğinden kaybolmasın: hls.js hatalı kaliteleri listeden çıkarınca sıra numaraları kayar
+  // ya da hata kurtarma otomatiğe döner. Canlıda bağlantı için düşürülmüşse dokunma.
+  setInterval(() => {
+    if (!hls?.levels?.length || liveG.capH != null) return;
+    const want = qCurrentVal() === 'auto' ? -1 : levelFor(Number(prefs.quality));
+    if (hls.manualLevel !== want) applyQualityPref(false);
+  }, 2000);
   function updateQualityLabel() { renderQuality(); }
   // Döner çark: çevirmek yalnızca göz gezdirir; uygulamak için satıra tıklanır (ya da Enter).
   // Hep 5 satır: ortadaki belirgin, yanındakiler soluk, uçtakiler çok soluk. Fareyle tutup çevrilebilir.
@@ -620,7 +641,15 @@
   const qCurrentVal = () => (!hls || prefs.quality === 'auto' || !hls.levels.some((l) => l.height === Number(prefs.quality)) ? 'auto' : prefs.quality);
   const qWheel = makeWheel($('qWheelWrap'), {
     onChoose: (o) => {
-      if (!hls || o.val === qCurrentVal()) return;
+      if (!hls || (o.val === qCurrentVal() && liveG.capH == null)) return;
+      if (liveG.capH != null) {
+        // Elle seçim canlıdaki otomatik düşürmeyi kaldırır
+        liveG.capH = null;
+        hls.autoLevelCapping = -1;
+        hls.config.minAutoBitrate = liveG.minAuto;
+        liveG.lastStep = Date.now();
+        liveG.okSince = 0;
+      }
       prefs.quality = o.val;
       savePrefs();
       applyQualityPref();
@@ -632,7 +661,12 @@
     const cur = hls?.levels[hls.currentLevel];
     const auto = qCurrentVal() === 'auto';
     const shownH = auto ? cur?.height : Number(prefs.quality);
-    $('qLabel').innerHTML = !hls ? (room.source?.kind === 'file' ? 'Orijinal' : 'Otomatik') : auto ? (cur ? `<span class="qauto">Otomatik · </span>${cur.height}p` : 'Otomatik') : `${prefs.quality}p`;
+    // Etikette her zaman gerçekte oynayan kalite; seçimden farklıysa ikisi de yazılır
+    const lowered = liveG.capH != null && cur;
+    $('qLabel').innerHTML = !hls ? (room.source?.kind === 'file' ? 'Orijinal' : 'Otomatik')
+      : lowered ? `<span class="qauto">Düşürüldü · </span>${cur.height}p`
+      : auto ? (cur ? `<span class="qauto">Otomatik · </span>${cur.height}p` : 'Otomatik')
+      : cur && cur.height !== Number(prefs.quality) ? `${prefs.quality}p<span class="qauto"> · şu an ${cur.height}p</span>` : `${prefs.quality}p`;
     const tag = shownH ? qTag(shownH) : '';
     $('qBadge').textContent = tag;
     $('qBadge').classList.toggle('hidden', !tag);
@@ -1154,7 +1188,6 @@
   // ---- Canlı yayın: herkes kendi oynatıcısında ----
   // Kimse kimseyi beklemez. Bağlantı yetişmezse kalite adım adım (gerekirse 144p'ye kadar) düşer;
   // yine de çok geride kalınırsa yayının ucuna atlanır. Bilerek durduran ya da geri saran olduğu yerde kalır.
-  const liveG = { follow: true, paused: false, capH: null, lastStep: 0, okSince: 0, lagSince: 0, minAuto: 0 };
   const liveTd = () => hls?.levels?.[hls.currentLevel]?.details?.targetduration || 2;
   const liveEdge = () => hls?.liveSyncPosition ?? stats?.live?.at ?? (room.source?.duration || 0);
   const liveLatency = () => Math.max(0, liveEdge() - video.currentTime);
@@ -1171,13 +1204,13 @@
     if (hls.autoLevelEnabled) hls.nextAutoLevel = lower.i;
     else hls.nextLevel = lower.i;
     localNotify('warn', why, `Kalite ${lower.h}p'ye düşürüldü`);
+    renderQuality();
   }
   function liveUncap() {
     liveG.capH = null;
     hls.autoLevelCapping = -1;
     hls.config.minAutoBitrate = liveG.minAuto;
-    const want = prefs.quality === 'auto' ? -1 : hls.levels.findIndex((l) => l.height === Number(prefs.quality));
-    if (!hls.autoLevelEnabled || want >= 0) hls.nextLevel = want;
+    applyQualityPref(false);
     localNotify('success', 'Bağlantı toparlandı', 'Kalite sınırı kaldırıldı');
   }
   function goLive() {

@@ -165,6 +165,7 @@ const withSource = (fn) => async (req, res) => {
     await fn(room, room.source, req, res);
   } catch (e) {
     if (!res.headersSent) res.status(502).send(e.message);
+    if (room.source?.denied && /HTTP 40[13]/.test(e.message)) return; // "erişimi kesti" uyarısı zaten verildi
     const now = Date.now();
     if (!room.lastProxyErr || now - room.lastProxyErr > 3000) {
       room.lastProxyErr = now;
